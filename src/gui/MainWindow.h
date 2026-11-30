@@ -563,6 +563,12 @@ private:
     bool centerPanOnMemoryRecall() const;
     void setCenterPanOnMemoryRecall(bool on);
     TuneIntent memoryRecallRevealIntent() const;
+    // Profiles → Restore Last Session on Startup (MainWindow_LastSession.cpp).
+    static const QString& lastSessionProfileName();
+    bool restoreLastSessionEnabled() const;
+    void wireLastSessionRestore(QMenu* menu);
+    void maybeRestoreLastSession();
+    void saveLastSessionProfile();
     BandStackPreselectResult preselectBandStackForTune(SliceModel* slice, double mhz,
                                                        const char* source);
     void applyTuneRequest(SliceModel* slice, double mhz,
@@ -2162,6 +2168,8 @@ private:
     bool m_hasPaTempTelemetry{false};
     bool m_paCurrentStatusPreferred{false};
     float m_lastPaTempC{0.0f};
+    bool m_lastSessionRestoreDone{false};      // once per launch
+    qint64 m_lastSessionRestoreDeadlineMs{0};  // 0 = not waiting
     bool m_userDisconnected{false};  // true after explicit disconnect, blocks auto-connect
     bool m_startupConnectSuperseded{false};
     quint64 m_radioChoiceGeneration{0};

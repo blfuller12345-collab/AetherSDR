@@ -1416,6 +1416,7 @@ set(GUI_SOURCES
     src/gui/ShortcutTooltips.cpp
     src/gui/MainWindow_DigitalModes.cpp
     src/gui/MainWindow_Spots.cpp
+    src/gui/MainWindow_LastSession.cpp
     src/gui/MainWindow_SwrSweep.cpp
     src/gui/MainWindow_AetherClock.cpp
     src/gui/MainWindow_Wiring.cpp

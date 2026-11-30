@@ -46,6 +46,16 @@ CW settings, kept as named profiles on radios running SmartSDR v4.3.16 or later.
 - **Profile Manager...**: open the management dialog
 - **Import/Export Profiles...**: back up or restore the radio's profile database as a SmartSDR `.ssdr_cfg` package
 - the list of global profiles: click one to load it; the check mark follows the radio's active global profile
+- **Restore Last Session on Startup**: on by default; see [Coming back to your last session](#coming-back-to-your-last-session)
+
+### Coming back to your last session
+
+With **Profiles → Restore Last Session on Startup** ticked, AetherSDR asks the radio to save its whole setup (panadapters, slices, diversity pairs, antennas and audio) to a global profile named `ASDR Last Session` when you quit. The first time AetherSDR connects after the next launch, it loads that profile, so the radio comes back the way you left it. A reconnect after a dropped connection does not load it again.
+
+- The first launch with the option on starts as the radio restores it by itself; the profile exists from the first quit on.
+- After the load, the Profiles menu checks `ASDR Last Session` instead of the profile you loaded by hand. Your own profiles are left alone.
+- With Auto-Save on, changes made after the load go to `ASDR Last Session`, not to the profile you loaded earlier.
+- Untick the option to stop saving and loading it. Delete `ASDR Last Session` in the Profile Manager if you no longer want it.
 
 ## Using the Profile Manager
 

@@ -4555,6 +4555,12 @@ void MainWindow::closeEvent(QCloseEvent* event)
     if (m_nr2WisdomCancel) {
         m_nr2WisdomCancel->store(true);
     }
+    // While the connection is still open: the radio keeps the setup in a
+    // global profile for the next launch to load.
+    {
+        ShutdownTrace trace("radio.save_last_session");
+        saveLastSessionProfile();
+    }
     {
         ShutdownTrace trace("radio.disconnect");
         m_radioModel.disconnectFromRadio();

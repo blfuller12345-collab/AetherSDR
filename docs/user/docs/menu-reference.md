@@ -51,6 +51,7 @@ Items that depend on optional build features (MQTT, MIDI, serial controllers) on
 |------|-------------|
 | **Profile Manager...** | The main profile dialog. |
 | **Import/Export Profiles...** | SmartSDR-compatible `.ssdr_cfg` import and export. |
+| **Restore Last Session on Startup** | On (default): quitting saves your panadapters, slices and diversity to the `ASDR Last Session` global profile, and the next launch loads it. See [Coming back to your last session](./profile-management.md#coming-back-to-your-last-session). |
 | *(profile names)* | Below the separator, the radio's global profiles; pick one to load it. |
 
 See [Profile Management](./profile-management.md).

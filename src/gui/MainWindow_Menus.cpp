@@ -1114,6 +1114,7 @@ void MainWindow::buildMenuBar()
         showOrRaiseCanon(m_profileImportExportDialog,
                          [this] { return new ProfileImportExportDialog(&m_radioModel, this); });
     });
+    wireLastSessionRestore(m_profilesMenu);
     m_profilesMenu->addSeparator();
 
     // Global profile list (populated on connect).  Rebuilt on every
@@ -1126,7 +1127,8 @@ void MainWindow::buildMenuBar()
         // QAction parented to the menu, so a session's worth of rebuilds would
         // otherwise accumulate detached actions.
         const auto actions = m_profilesMenu->actions();
-        for (int i = 3; i < actions.size(); ++i)  // skip Manager, Import/Export, separator
+        // Skip Manager, Import/Export, Restore Last Session, separator.
+        for (int i = 4; i < actions.size(); ++i)
             delete actions[i];
 
         // Add the current global profiles.  The radio reports an empty active
