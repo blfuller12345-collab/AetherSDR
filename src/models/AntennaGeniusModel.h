@@ -310,6 +310,7 @@ private:
 
     // Keep-alive
     QTimer* m_keepAlive{nullptr};
+    qint64  m_lastRxMs{0};   // w5blf-custom: last time any bytes arrived from the AG (stale-link watchdog)
 
     // Auto-reconnect
     bool    m_autoReconnect{false};

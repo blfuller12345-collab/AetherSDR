@@ -6,6 +6,7 @@
 #include <QUdpSocket>
 #include <QTcpSocket>
 #include <QTimer>
+#include <QDateTime>
 #include <QNetworkDatagram>
 #include "core/AppSettings.h"
 #include "core/LogManager.h"
@@ -20,6 +21,10 @@ namespace AetherSDR {
 static constexpr quint16 kAgPort = 9007;
 // Keep-alive interval (seconds).
 static constexpr int kKeepAliveMs = 30000;
+// w5blf-custom: if nothing at all (not even a ping reply) has come back from the
+// AG for this long, the TCP link is half-open/stale even though the socket still
+// says "connected". Drop it so the normal auto-reconnect path brings it back.
+static constexpr qint64 kStaleLinkMs = 75000;
 static constexpr int kSelectionStatusTimeoutMs = 5000;
 static constexpr int kPortInitRetryMs = 5000;
 // Discovery timeout: remove device if no broadcast in 5 seconds.
@@ -612,6 +617,7 @@ void AntennaGeniusModel::onTcpReadyRead()
 
 void AntennaGeniusModel::processTcpBytes(const QByteArray& bytes)
 {
+    m_lastRxMs = QDateTime::currentMSecsSinceEpoch();
     m_lineBuffer += QString::fromUtf8(bytes);
 
     // Process complete lines (terminated by \r\n or \n).
@@ -1159,6 +1165,7 @@ void AntennaGeniusModel::runInitSequence()
         connect(m_keepAlive, &QTimer::timeout,
                 this, &AntennaGeniusModel::onKeepAlive);
     }
+    m_lastRxMs = QDateTime::currentMSecsSinceEpoch();
     m_keepAlive->start(kKeepAliveMs);
 }
 
@@ -1233,8 +1240,19 @@ bool AntennaGeniusModel::hasCompletePortStatus(const QString& line, int portId) 
 
 void AntennaGeniusModel::onKeepAlive()
 {
-    if (m_connected)
-        sendCommand("ping");
+    if (!m_connected)
+        return;
+    const qint64 silentMs = QDateTime::currentMSecsSinceEpoch() - m_lastRxMs;
+    if (m_lastRxMs > 0 && silentMs > kStaleLinkMs && m_tcpSocket) {
+        qCWarning(lcTuner) << "AntennaGenius: no reply for" << silentMs / 1000
+                           << "s - link is stale, dropping it to reconnect";
+        emit connectionError(tr("No reply from Antenna Genius - reconnecting"));
+        m_tcpSocket->abort();          // emits disconnected() -> onTcpDisconnected() -> auto-reconnect
+        if (m_connected)               // belt and braces if the socket was already half-closed
+            onTcpDisconnected();
+        return;
+    }
+    sendCommand("ping");
 }
 
 // ── Commands ───────────────────────────────────────────────────────────────
