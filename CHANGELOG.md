@@ -8,11 +8,50 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v26.12.2] — 2026-12-06
+
+### A CW tuning guide in the VFO flag · receive-only Icom transverters · amplifier controls at the operating position
+
+32 merged changes from 10 human contributors, AetherClaude and three Dependabot updates within that total. CW operators can center a signal on their preferred pitch by watching the active slice. On networked Icoms, transverter users can tune in the receive band’s actual frequencies, and dual-receiver operators can adjust each receiver’s antenna and passband independently.
+
+### CW, tuning and spots
+
+- **Center a CW signal by eye (#7734).** In CW or CWL, a bar on the active VFO flag shows which way to tune and centers when the received tone is within 20 Hz of the target pitch. It works independently of the CW decoder.
+- TCI releases only the departing client’s held CW key. If that client was the last to send text, its disconnect also clears the shared CWX buffer. If another client has since added text, the buffer plays out in order. Tests cover both orders and the CW decoder’s spacing between received and transmitted text (#6721, #7687, #7689, #7703).
+- Type a frequency on another band and AetherSDR applies it after the radio re-creates the slice. SpotHub’s band filters now include 2 m and 70 cm (#7666, #7750).
+- FT8 and WSPR spot feeds can resume from the receiver’s own decode history when their clocks get ahead. SpotHub and Waveforms now share one AetherFT8 Configure window (#7668, #7661).
+
+### Networked Icom radios
+
+- **Receive-only transverters (#7373).** Set up a transverter on a single-receiver networked Icom, select its band button and tune in RF frequencies on the dial, panadapter or TCI client. AetherSDR inhibits client transmit and ATU operation while the transverter is active.
+- On the IC-7760, IC-7850/7851 and IC-7610, MAIN and SUB can select their own enabled antenna ports. Dual-receiver passband edits address the selected receiver, and the FIL buttons recall the widths saved on the radio. Single-port models advertise ANT1 and reject unavailable selections (#7630, #7629, #7696).
+- IC-705 and IC-7300MK2 owners can enable **Enter standby on Disconnect** separately from **Wake Icom on connect**. Standby defaults to off. A saved connection that times out offers a retry with the failure reason, and signing in by IP reuses the saved radio tab (#7627, #7683, #7684).
+- Mono LAN receive audio now buffers short network stalls, including pauses on Wi-Fi. RX diagnostics count an underrun when the playback device has also run out of audio. After a short PTT press, a fresh idle report from the Icom lets desktop receive control resume (#7704, #7698, #7635).
+
+### Amplifiers, meters and transmit audio
+
+- **KPA500 and RF-KIT controls.** Click the Elecraft KPA500’s main-panel indicator to switch between Operate and Standby or clear a fault. The RF-KIT panel shows tuner state and fault details, enables RESET on a confirmed fault, and offers an opt-in TUNE button for amplifiers running the modified server (#7615, #7678).
+- The cross-needle Power & SWR meter selects its range from measured forward and reflected power, making the needle crossing easier to read at low power (#7614).
+- When DAX transmit audio produces no RF, the TX diagnostics identify the first missing stage and count dropped audio blocks by reason. On the Hermes-Lite 2, the operator’s PROC selection controls the shared transmit compressor (#7647, #7741).
+
+### Security and project maintenance
+
+- The CAT server again limits simultaneous clients and incoming command data, and now bounds unread replies. The documentation site updated dependencies to address 24 Dependabot alerts and enabled weekly npm updates (#7718, #7717).
+- CodeQL applies the configured path exclusions before uploading results. Windows offscreen title-bar tests load the bundled Inter font. The release also updates React DOM and two CI actions, and aligns the previous changelog entry with its published notes (#7719, #7674, #7721, #7723, #7735, #7665).
+
+### Contributors
+
+Thanks to **@jensenpat** (9 commits — Icom controls and connections, receive audio and release notes), **@nigelfenton** (7 commits — DAX diagnostics, TCI CW text, tuning and spots), **@on8st** (3 commits — TCI key ownership, Icom receive control and the Hermes-Lite 2 compressor), **@ten9876** (3 commits — maintainer, CAT server limits, documentation dependencies and CodeQL), **@NF0T** (1 commit — cross-needle meter ranging), **@skerker** (1 commit — CW tuning guide), **@ve3nsv** (1 commit — RF-KIT controls), **@vu2cpl** (1 commit — receive-only Icom transverters), **@WA8PAM** (1 commit — KPA500 controls), **@Yasine8710** (1 commit — Windows title-bar font tests) and **@aethersdr-agent** (1 commit — AetherClaude orchestrator, CW decoder spacing tests). Dependabot contributed three dependency updates. Counts cover primary commit authors.
+
+Welcome to first-time contributor **@Yasine8710**!
+
+73, Pat KI6BCJ & Codex (AI dev partner)
+
 ## [v26.12.1] — 2026-11-29
 
-### AetherFT8 decodes on the radio · IC-705 support · station antenna switching · receive-only remote engines
+### AetherFT8 adds receive-only FT8 spotting · full IC-705 support · experimental IC-7110 development · station antenna switching · receive-only remote engines
 
-76 merged changes from 14 human contributors and AetherClaude within that total. The experimental AetherFT8 receiver keeps decoding on a FlexRadio after the desktop disconnects. The IC-705 graduates to Supported, external station switches appear in the RX and TX antenna menus, and a new panadapter lock keeps the display in place while you tune. AetherModem can read an HF Gateway, and a desktop can pair with a receive-only remote aetherd engine.
+76 merged changes from 14 human contributors and AetherClaude within that total. AetherFT8 is a receive-only monitor that listens for FT8 signals on your FlexRadio and displays the decoded stations as spots in AetherSDR. The IC-705 is now fully supported, and the IC-7110 joins as a new experimental model at the start of development. External station switches appear in the RX and TX antenna menus, and a new panadapter lock keeps the display in place while you tune. AetherModem can read an HF Gateway, and a desktop can pair with a receive-only remote aetherd engine.
 
 ### AetherFT8 and other digital modes
 
@@ -30,8 +69,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Icom, ANAN and FlexRadio
 
-- **The IC-705 is now Supported (#7600).** The radio chooser reflects its status. Tune works again for synced IC-705 memories, and attenuation follows the confirmed RX frequency while live meters keep priority (#7626, #7596).
-- The experimental IC-7110 connection supports receive, MAIN tuning and selection of the MAIN or SUB scope (#7507). Icom panadapter WNB controls follow backend support, and the LAN AF/IF warning timer starts when the menu read goes out (#7598, #7631). Radio certification preserves Icom monitor and squelch settings and records keyed watts and audio (#7597).
+- **The IC-705 is now fully supported (#7600).** The radio chooser reflects its status. Tune works again for synced IC-705 memories, and attenuation follows the confirmed RX frequency while live meters keep priority (#7626, #7596).
+- **IC-7110 development begins (#7507).** This first experimental build is receive-only, with MAIN tuning and a choice of MAIN or SUB scope.
+- Icom panadapter WNB controls follow backend support, and the LAN AF/IF warning timer starts when the menu read goes out (#7598, #7631).
+- **Radio certification for new radio models (#7597, #7068).** When bringing a new model online, `radiocert` checks forward power and audio during confirmed transmit, verifies receive audio resumes after unkey, and marks unavailable measurements as inconclusive. It preserves Icom monitor and squelch settings and checks that fresh SWR readings from a keyed Hermes-Lite 2 reach the app during the test.
 - ANAN gains a second receiver on DDC3 (#7372). ANAN receive audio is centered in both channels in every mode. RTL-SDR does the same in SSB and CW with binaural audio off (#7609).
 - FlexRadio firmware updates find the MD5 files through FlexRadio's media API (#7610). External DAX PTT and Flex digital-mode MOX work again (#7550). A refused DAX-audio key-up explains when its TX stream has been deselected (#7646).
 
@@ -45,7 +86,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Audio and client integrations
 
-- **Bluetooth headset receive audio (#7619).** A mono-only output opens in mono, and changing the selected device retries a failed open.
+- **Fix silent receive audio on Linux Bluetooth headsets (#7619).** Mono-only headset outputs now open in mono, and choosing another output device retries audio if the previous attempt failed.
 - TCI clients that opt into the AetherSDR extension set can read `tx_power_max`, the transmit ceiling at the active frequency (#7516). The user guide explains the extension process and the policy for legacy commands (#7612, #7605).
 - When a TCI route closes while an HL2 is keyed, teardown waits for unkey, returns transmit ownership to VFO A and then closes the pan it created (#7594). AGC-T calibration gains a TCI audio source (#7388).
 
@@ -53,7 +94,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - A desktop can pair with a receive-only remote aetherd engine. Pairing provides tuning and receive controls. Audio and spectrum streaming remain future work. LAN discovery advertises its TLS listener, and the desktop can serve its own radio on the local aetherd control socket (#7339, #7340, #7341, #7369).
 - The Flex backend owns its LAN connection lifecycle and command/reply handling (#7361, #7368). The tailnet shim advertises radios to other tailnet devices and is pinned to 0.5.5 (#7346, #7552).
-- Orbit reports MCP activity through the bridge, and the bridge returns the reason when a pan close is refused (#7509, #7608). Radio certification correlates keyed SWR gate clears with meter receipts (#7068).
+- **AetherSDR’s MCP automation bridge is now called Orbit (#7509).** A new Orbit logo appears when an external agent is connected. Orbit shows the actions an agent such as ChatGPT Dot, Grok Bot, or Claude Code is taking in AetherSDR. Future releases will bring new user-facing features to Orbit.
+- The bridge returns the reason when a pan close is refused (#7608).
 
 ### Project and packaging
 

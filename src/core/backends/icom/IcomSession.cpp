@@ -4,11 +4,13 @@
 #include <QDateTime>
 
 #include <QLoggingCategory>
+#include <QPointer>
 #include <QRandomGenerator>
 #include <QThread>
 #include <QTimer>
 
 #include <algorithm>
+#include <utility>
 
 namespace AetherSDR::icom {
 
@@ -191,10 +193,12 @@ void IcomSession::fail(const QString& reason)
         return;
     m_failing = true;
     qCWarning(lcIcom) << "session failed:" << reason;
-    const bool was = m_connected;
     m_connected = false;
-    if (was || !reason.isEmpty())
-        emit disconnected(reason);
+    const QPointer<IcomSession> alive(this);
+    emit disconnected(reason);
+    if (!alive) {
+        return;  // The session destructor already stopped the streams.
+    }
 
     // ACTUALLY TEAR DOWN. Emitting disconnected() and leaving the streams
     // running left three UDP sockets open to the radio after a failed connect
@@ -753,8 +757,15 @@ int IcomSession::txAudioDrainMs() const
         + static_cast<int>(m_params.txBufferMs);
 }
 
+bool IcomSession::ownsCivStream() const noexcept
+{
+    return m_connected && m_authOk && m_haveRadioId && m_streamGranted
+        && m_control && m_control->isReady() && m_serial && m_serial->isReady();
+}
+
 void IcomSession::sendCiv(std::span<const std::uint8_t> frame,
-                          const std::optional<TxCoordinator::Command>& command)
+                          const std::optional<TxCoordinator::Command>& command,
+                          std::function<bool()> replayAllowed)
 {
     if (!m_serial || !m_serial->isReady())
         return;
@@ -768,7 +779,7 @@ void IcomSession::sendCiv(std::span<const std::uint8_t> frame,
     }
     m_serial->sendTracked(buildSerialData(m_serial->localSessionId(),
                                           m_serial->remoteSessionId(), 0, m_serialSendSeq++,
-                                          frame));
+                                          frame), std::move(replayAllowed));
 }
 
 bool IcomSession::reopenCivPipe()

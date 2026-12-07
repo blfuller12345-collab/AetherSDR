@@ -23,6 +23,24 @@
   "split": "",
   "confidence": "high"
  },
+ "core/backends/ProfileRequest.h": {
+  "tag": "universal",
+  "note": "Family-neutral profile request vocabulary (global/TX/mic/CW kind, refresh/load/save/create/remove action, validated name). No wire text; the backend encodes it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/RadioControlTypes.h": {
+  "tag": "universal",
+  "note": "Seam vocabulary for radio control replies (accepted/refused/failed/cancelled) and the session write fence for completions. No wire text and no family header.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/ReceiveCommand.h": {
+  "tag": "universal",
+  "note": "Family-neutral receive intent requests (slice tune with pan intent, filter, AGC and related fields). Intent only, not observed radio state; no wire text.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/backends/SquelchGate.h": {
   "tag": "universal",
   "note": "Family-neutral squelch gate state (SliceDelta::squelchGate) and its sample-counted publication hold, SquelchGateReporter. No wire text and no family header; the HL2 receive DSP fills it from WDSP fmsq, and RxApplet shows it on the SQL slider.",
@@ -1754,6 +1772,12 @@
  "models/Ax25ReceiveModel.h": {
   "tag": "universal",
   "note": "Selected AX.25 receive model over the existing typed decoder route; continuous mono24 conversion and bounded modem worker results retain source leases and generation retirement. Existing transmit ownership is separate.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/TuningIndicatorModel.h": {
+  "tag": "universal",
+  "note": "CW tuning indicator reading for the active slice (#1494): tone offset from the pitch over its own decoder audio route, steadiness gate, 40 Hz segments; visual only, but its route may open the slice's DAX receive stream.",
   "split": "",
   "confidence": "high"
  },
