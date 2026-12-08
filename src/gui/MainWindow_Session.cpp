@@ -917,6 +917,9 @@ void MainWindow::wireDiscovery()
                 const RadioInfo info = m_radioModel.lastRadioInfo();
                 if (info.isRouted) { settings.setValue("LastRoutedRadioIp", info.address.toString()); }
                 else { settings.remove("LastRoutedRadioIp"); }
+            } else {
+                // Serial only; the sign-in stays in the keychain (SmartLinkClient).
+                settings.setValue("LastSmartLinkRadioSerial", m_radioModel.serial());
             }
             settings.save();
             if (!supersededTarget.isEmpty()) {
@@ -1017,6 +1020,7 @@ void MainWindow::wireDiscovery()
             [this](const QList<WanRadioInfo>& radios) {
         m_smartLinkRadios = radios;
         scheduleRadioTabRefresh();
+        tryStartupSmartLinkAutoConnect();
     });
     // Signed out: the picker drops its SmartLink rows, so the strip must too,
     // or it keeps showing those radios as "available".  A server drop while
@@ -1251,12 +1255,39 @@ void MainWindow::disconnectFromRadioByUser()
     auto& s = AppSettings::instance();
     s.remove("LastConnectedRadioSerial");
     s.remove("LastRoutedRadioIp");
+    s.remove("LastSmartLinkRadioSerial");
     s.save();
     // Lift any adaptive cap while the link is up, so the radio keeps the
     // operator's rates rather than the cap for the next session.
     if (m_adaptiveThrottleActive)
         restorePreCapPanRates();
     m_radioModel.disconnectFromRadio(true);
+}
+
+void MainWindow::tryStartupSmartLinkAutoConnect()
+{
+    if (m_startupSmartLinkSerial.isEmpty() || !m_startupSmartLinkGraceOver) { return; }
+    // Anything else already connecting, connected, or chosen by the operator
+    // wins; the fallback is spent.
+    if (m_userDisconnected || m_startupConnectSuperseded || m_radioModel.isConnected()
+        || m_radioModel.isConnectAttemptInFlight() || !m_pendingWanRadio.serial.isEmpty()
+        || !m_pendingRadioTarget.isEmpty()) {
+        m_startupSmartLinkSerial.clear();
+        return;
+    }
+    // Not signed in yet: the next radioListReceived calls back here.
+    if (!m_smartLink.isAuthenticated()) {
+        m_connPanel->setStatusText(tr("Waiting for SmartLink sign-in to reach your radio…"));
+        return;
+    }
+    for (const WanRadioInfo& info : std::as_const(m_smartLinkRadios)) {
+        if (info.serial != m_startupSmartLinkSerial) { continue; }
+        m_startupSmartLinkSerial.clear();
+        qCInfo(lcSmartLink) << "Startup: last radio not found on the LAN, connecting via SmartLink";
+        m_connPanel->setStatusText(tr("Connecting to your radio via SmartLink…"));
+        startWanRadioConnect(info);
+        return;
+    }
 }
 
 void MainWindow::maybeAutoConnectToDiscoveredRadio(const RadioInfo& info)

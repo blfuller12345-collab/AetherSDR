@@ -2591,6 +2591,21 @@ MainWindow::MainWindow(QWidget* parent)
         }
     }
 
+    // Fall back to the last SmartLink radio when the LAN paths above do not
+    // connect within the grace period (away from home). The saved SmartLink
+    // sign-in (keychain refresh token) supplies the radio list.
+    {
+        const QString lastSmartLink =
+            AppSettings::instance().value("LastSmartLinkRadioSerial").toString();
+        if (!lastSmartLink.isEmpty() && autoConnectToLastRadio) {
+            m_startupSmartLinkSerial = lastSmartLink;
+            QTimer::singleShot(kStartupSmartLinkGraceMs, this, [this] {
+                m_startupSmartLinkGraceOver = true;
+                tryStartupSmartLinkAutoConnect();
+            });
+        }
+    }
+
     // Restore saved geometry from XML settings
     auto& s = AppSettings::instance();
     const QString geomB64 = s.value("MainWindowGeometry").toString();
@@ -7492,6 +7507,7 @@ void MainWindow::onConnectionStateChanged(bool connected)
                 auto& s = AppSettings::instance();
                 s.remove("LastConnectedRadioSerial");
                 s.remove("LastRoutedRadioIp");
+                s.remove("LastSmartLinkRadioSerial");
                 s.save();
                 showConnectionDialog();
             });

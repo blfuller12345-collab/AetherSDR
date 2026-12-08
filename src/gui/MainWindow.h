@@ -2243,6 +2243,13 @@ private:
     // Last SmartLink radio list, cached because the title bar has to redraw the
     // tabs on LAN discovery events too and SmartLink only pushes on change.
     QList<WanRadioInfo> m_smartLinkRadios;
+    // Startup SmartLink fallback (w5blf-custom): with "Connect to last radio on
+    // start up" on, the last SmartLink radio is connected once the LAN path has
+    // had kStartupSmartLinkGraceMs to find it. Armed for one startup only.
+    QString m_startupSmartLinkSerial;
+    bool m_startupSmartLinkGraceOver{false};
+    static constexpr int kStartupSmartLinkGraceMs = 8000;
+    void tryStartupSmartLinkAutoConnect();
     static constexpr int kMaxAutoConnectAttempts = 3;
     QDialog* m_reconnectDlg{nullptr}; // shown on unexpected disconnect, dismissed on reconnect
     QString m_terminalConnectionError; // preserved until the next explicit connect
