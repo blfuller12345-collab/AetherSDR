@@ -145,6 +145,7 @@ namespace AetherSDR {
 enum class RadioSliceSelectionSource;
 
 class AetherClockApplet;
+class NightBlanker;
 class Ft8SpotFeed;
 class RadioAgentClient;
 class WsprSpotFeed;
@@ -570,6 +571,10 @@ private:
     static const QString& lastSessionProfileName();
     bool restoreLastSessionEnabled() const;
     void wireLastSessionRestore(QMenu* menu);
+    // View → Night Blanking Settings (MainWindow_NightBlank.cpp).
+    NightBlanker* m_nightBlanker{nullptr};
+    void setupNightBlanking(QMenu* viewMenu);
+    void publishNightBlankSchedule();
     void maybeRestoreLastSession();
     void saveLastSessionProfile();
     BandStackPreselectResult preselectBandStackForTune(SliceModel* slice, double mhz,

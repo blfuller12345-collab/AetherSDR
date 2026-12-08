@@ -1389,6 +1389,8 @@ void MainWindow::buildMenuBar()
     connect(centerOnMemoryAct, &QAction::toggled, this,
             [this](bool on) { setCenterPanOnMemoryRecall(on); });
 
+    setupNightBlanking(viewMenu);
+
     // Signal/QRM History Markers live exclusively on the SpotHub Display
     // tab — no View-menu duplicate.  Boot-time state is read here; Display
     // tab toggle signals call applySHistoryEnabled / applySHistoryQrmEnabled
