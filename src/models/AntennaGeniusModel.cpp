@@ -944,6 +944,11 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
         }
 
         if (seq == m_seqAntennaList) {
+            // Sequence numbers wrap at 255, so a later command (a keep-alive
+            // ping, a port set) gets this number again. Forget it now, or that
+            // command's empty reply would be read as an empty antenna list and
+            // wipe every antenna name until the AG is reconnected.
+            m_seqAntennaList = -1;
             // Parse antenna list.
             m_antennas.clear();
             for (const QString& l : lines) {
@@ -969,6 +974,7 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
             finishInitialPortStatus();
 
         } else if (seq == m_seqBandList) {
+            m_seqBandList = -1;   // see m_seqAntennaList above
             // Parse band list.
             m_bands.clear();
             for (const QString& l : lines) {
@@ -1001,6 +1007,7 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
         } else if (seq == m_seqPortA || seq == m_seqPortB) {
             // Parse port status from response (single line).
             const int portId = seq == m_seqPortA ? 1 : 2;
+            (portId == 1 ? m_seqPortA : m_seqPortB) = -1;   // see m_seqAntennaList above
             if (!lines.isEmpty() && hasCompletePortStatus(lines.first(), portId)) {
                 auto ps = parsePortStatus(lines.first());
                 if (seq == m_seqPortA) {
