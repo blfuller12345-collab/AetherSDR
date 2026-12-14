@@ -42,7 +42,7 @@ MqttApplet::MqttApplet(QWidget* parent)
     theme::setContainer(this, QStringLiteral("applet/mqtt"));
     refreshSettings();
     buildUI();
-    loadPasswordFromKeychain();
+    migrateLegacyPasswordIfPresent();
 }
 
 void MqttApplet::buildUI()
@@ -124,6 +124,7 @@ void MqttApplet::buildUI()
             m_enableBtn->setText("On");
             m_enableBtn->setStyleSheet(kBtnOn);
             updateStatus("Waiting for keychain", false);
+            loadPasswordFromKeychain();
             return;
         }
         requestConnectFromSettings();
@@ -185,6 +186,7 @@ void MqttApplet::setCachedPassword(const QString& password)
 {
     m_password = password;
     m_passwordLoaded = true;
+    m_passwordLoadInFlight = false;
 }
 
 void MqttApplet::restoreConnectionState()
@@ -200,6 +202,7 @@ void MqttApplet::restoreConnectionState()
             m_enableBtn->setStyleSheet(kBtnOn);
         }
         updateStatus("Waiting for keychain", false);
+        loadPasswordFromKeychain();
         return;
     }
 
@@ -288,6 +291,7 @@ void MqttApplet::requestConnectFromSettings()
 
 void MqttApplet::finishPasswordLoad()
 {
+    m_passwordLoadInFlight = false;
     m_passwordLoaded = true;
     if (!m_restoreConnectPending) {
         return;
@@ -299,37 +303,57 @@ void MqttApplet::finishPasswordLoad()
 
 // ── Keychain-backed password persistence (GHSA-mmqp-cm4w-cvpp) ──────────────
 
-void MqttApplet::loadPasswordFromKeychain()
+bool MqttApplet::migrateLegacyPasswordIfPresent()
 {
-#ifdef HAVE_KEYCHAIN
     auto& settings = AppSettings::instance();
     // A password diverted by the XML import (RFC #4603) normally reaches the
     // keychain during the import; the session vault covers a failed write.
     QString legacy = settings.takeSessionCredential(mqttKeychainKey());
-    if (legacy.isEmpty())
+    if (legacy.isEmpty()) {
         legacy = settings.value(legacyMqttPasswordSettingKey()).toString();
-    if (!legacy.isEmpty()) {
-        m_password = legacy;
-        finishPasswordLoad();
-        auto* job = new QKeychain::WritePasswordJob(mqttKeychainService());
-        job->setAutoDelete(true);
-        job->setKey(mqttKeychainKey());
-        job->setTextData(legacy);
-        connect(job, &QKeychain::Job::finished, this, [](QKeychain::Job* j) {
-            if (j->error() != QKeychain::NoError) {
-                qCWarning(lcMqtt) << "MqttApplet: keychain migration write failed:"
-                                  << j->errorString()
-                                  << "- legacy plaintext entry preserved for retry";
-                return;
-            }
-            AppSettings::instance().remove(legacyMqttPasswordSettingKey());
-            AppSettings::instance().save();
-            qCInfo(lcMqtt) << "MqttApplet: migrated MQTT password to keychain";
-        });
-        job->start();
-        return;
+    }
+    if (legacy.isEmpty()) {
+        return false;
     }
 
+    m_password = legacy;
+#ifdef HAVE_KEYCHAIN
+    finishPasswordLoad();
+    auto* job = new QKeychain::WritePasswordJob(mqttKeychainService());
+    job->setAutoDelete(true);
+    job->setKey(mqttKeychainKey());
+    job->setTextData(legacy);
+    connect(job, &QKeychain::Job::finished, this, [](QKeychain::Job* j) {
+        if (j->error() != QKeychain::NoError) {
+            qCWarning(lcMqtt) << "MqttApplet: keychain migration write failed:"
+                              << j->errorString()
+                              << "- legacy plaintext entry preserved for retry";
+            return;
+        }
+        AppSettings::instance().remove(legacyMqttPasswordSettingKey());
+        AppSettings::instance().save();
+        qCInfo(lcMqtt) << "MqttApplet: migrated MQTT password to keychain";
+    });
+    job->start();
+#else
+    settings.setSessionCredential(mqttKeychainKey(), legacy);
+    qCWarning(lcMqtt) << "MqttApplet: HAVE_KEYCHAIN not set - MQTT password "
+                         "is session-only";
+    finishPasswordLoad();
+#endif
+    return true;
+}
+
+void MqttApplet::loadPasswordFromKeychain()
+{
+    if (m_passwordLoaded || m_passwordLoadInFlight) {
+        return;
+    }
+    if (migrateLegacyPasswordIfPresent()) {
+        return;
+    }
+#ifdef HAVE_KEYCHAIN
+    m_passwordLoadInFlight = true;
     auto* job = new QKeychain::ReadPasswordJob(mqttKeychainService());
     job->setAutoDelete(true);
     job->setKey(mqttKeychainKey());
@@ -344,18 +368,6 @@ void MqttApplet::loadPasswordFromKeychain()
     });
     job->start();
 #else
-    // No keychain: session-only (RFC #4603). take + set keeps the value
-    // available for other consumers this session.
-    auto& settings = AppSettings::instance();
-    QString legacy = settings.takeSessionCredential(mqttKeychainKey());
-    if (legacy.isEmpty())
-        legacy = settings.value(legacyMqttPasswordSettingKey()).toString();
-    if (!legacy.isEmpty()) {
-        settings.setSessionCredential(mqttKeychainKey(), legacy);
-        qCWarning(lcMqtt) << "MqttApplet: HAVE_KEYCHAIN not set - MQTT password "
-                             "is session-only";
-        m_password = legacy;
-    }
     finishPasswordLoad();
 #endif
 }

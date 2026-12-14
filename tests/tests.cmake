@@ -144,6 +144,7 @@ aether_add_test_desktop_object(aether_test_radio_setup_dialog src/gui/RadioSetup
 aether_add_test_desktop_object(aether_test_radio_setup_dialog_peripherals src/gui/RadioSetupDialog_Peripherals.cpp)
 aether_add_test_desktop_object(aether_test_control_availability_registry src/gui/ControlAvailabilityRegistry.cpp)
 aether_add_test_desktop_object(aether_test_vfo_widget src/gui/VfoWidget.cpp)
+aether_add_test_desktop_object(aether_test_dsp_advanced_controls src/gui/DspAdvancedControls.cpp)
 aether_add_test_desktop_object(aether_test_rx_applet src/gui/RxApplet.cpp)
 aether_add_test_desktop_object(aether_test_ntp_sources_page src/gui/NtpSourcesPage.cpp)
 aether_add_test_desktop_object(aether_test_rtl_receiver_settings_widget src/gui/RtlReceiverSettingsWidget.cpp)
@@ -243,6 +244,7 @@ foreach(_aether_shared_source IN ITEMS
         "src/core/ThemeSeedGenerated\\.cpp"
         "resources/resources\\.qrc"
         "src/gui/VfoWidget\\.cpp"
+        "src/gui/DspAdvancedControls\\.cpp"
         "src/gui/RxApplet\\.cpp"
         "src/gui/SpectrumOverlayMenu\\.cpp"
         "src/models/SliceModel\\.cpp"
@@ -3127,6 +3129,30 @@ target_link_libraries(mqtt_settings_dialog_test PRIVATE
 set_target_properties(mqtt_settings_dialog_test PROPERTIES AUTOMOC ON)
 add_test(NAME mqtt_settings_dialog_test COMMAND mqtt_settings_dialog_test)
 set_tests_properties(mqtt_settings_dialog_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# MqttApplet lazy keychain reads with an in-memory QtKeychain double; no OS
+# vault or broker socket. Pins zero keychain reads on disabled/fresh startup.
+add_executable(mqtt_applet_lazy_keychain_test
+    tests/mqtt_applet_lazy_keychain_test.cpp
+    tests/fakes/qt6keychain/keychain.h
+    src/gui/MqttApplet.cpp
+    src/core/MqttSettings.cpp
+    src/core/MqttAntennaAlias.cpp
+    src/core/MqttClient.cpp
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+)
+target_include_directories(mqtt_applet_lazy_keychain_test BEFORE PRIVATE tests/fakes src tests)
+target_compile_definitions(mqtt_applet_lazy_keychain_test PRIVATE HAVE_KEYCHAIN)
+target_link_libraries(mqtt_applet_lazy_keychain_test PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+set_target_properties(mqtt_applet_lazy_keychain_test PROPERTIES AUTOMOC ON)
+add_test(NAME mqtt_applet_lazy_keychain_test COMMAND mqtt_applet_lazy_keychain_test)
+set_tests_properties(mqtt_applet_lazy_keychain_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # CanonMessageBox (RFC #6226): the canon question box reports the button
@@ -12065,6 +12091,8 @@ add_executable(rx_applet_squelch_reconciliation_test
     $<TARGET_OBJECTS:aether_test_rx_applet>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_mode_filter_presets>
     $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
@@ -12097,6 +12125,7 @@ add_executable(auto_agc_threshold_gui_test
     $<TARGET_OBJECTS:aether_test_rx_applet>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
     $<TARGET_OBJECTS:aether_test_mode_filter_presets>
     $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
@@ -12128,6 +12157,8 @@ add_executable(vfo_meter_overlay_invalidation_test
     $<TARGET_OBJECTS:aether_test_rx_applet>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_mode_filter_presets>
     $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
@@ -12157,6 +12188,8 @@ add_executable(vfo_dax_reserved_test
     $<TARGET_OBJECTS:aether_test_rx_applet>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_mode_filter_presets>
     $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
@@ -12187,6 +12220,8 @@ add_executable(fm_filter_controls_test
     $<TARGET_OBJECTS:aether_test_rx_applet>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_mode_filter_presets>
     $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
@@ -12217,6 +12252,8 @@ add_executable(wfm_controls_test
     $<TARGET_OBJECTS:aether_test_rx_applet>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_mode_filter_presets>
     $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
@@ -12247,6 +12284,8 @@ add_executable(vfo_dsp_launcher_width_test
     $<TARGET_OBJECTS:aether_test_rx_applet>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_mode_filter_presets>
     $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
@@ -12277,6 +12316,8 @@ add_executable(vfo_rtty_step_limits_test
     $<TARGET_OBJECTS:aether_test_rx_applet>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_mode_filter_presets>
     $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
@@ -12308,6 +12349,8 @@ add_executable(nrs_level_range_test
     $<TARGET_OBJECTS:aether_test_rx_applet>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_mode_filter_presets>
     $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
@@ -12372,6 +12415,8 @@ add_executable(dsp_parameter_reset_test
     $<TARGET_OBJECTS:aether_test_rx_applet>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_mode_filter_presets>
     $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
@@ -12395,12 +12440,52 @@ add_test(NAME dsp_parameter_reset_test
 set_tests_properties(dsp_parameter_reset_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# Socket-free advanced DSP decoder/encoder/model boundary coverage (#6615).
+add_executable(dsp_advanced_parameters_test tests/dsp_advanced_parameters_test.cpp)
+target_include_directories(dsp_advanced_parameters_test PRIVATE src tests)
+target_link_libraries(dsp_advanced_parameters_test PRIVATE aethercore Qt6::Test)
+add_test(NAME dsp_advanced_parameters_test COMMAND dsp_advanced_parameters_test)
+
+# Default GUI CTest is socket-free. Opt-in --bridge-fixture binds only our own
+# local agent automation bridge, aethersdr-advanced-dsp-fixture; no firmware peer.
+add_executable(dsp_advanced_parameters_gui_test
+    tests/dsp_advanced_parameters_gui_test.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
+    src/gui/FrequencyEntryParser.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
+    $<TARGET_OBJECTS:aether_test_slice_color_manager>
+    $<TARGET_OBJECTS:aether_test_slice_label>
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
+    src/gui/SmartMtrConfig.cpp
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
+)
+target_include_directories(dsp_advanced_parameters_gui_test PRIVATE src)
+target_link_libraries(dsp_advanced_parameters_gui_test PRIVATE
+    aethercore Qt6::Widgets Qt6::Test
+)
+add_test(NAME dsp_advanced_parameters_gui_test
+         COMMAND dsp_advanced_parameters_gui_test)
+set_tests_properties(dsp_advanced_parameters_gui_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Socket-free production-widget lifetime regression coverage (#5568).
 add_executable(gui_nested_lifetime_test
     tests/gui_nested_lifetime_test.cpp
     $<TARGET_OBJECTS:aether_test_rx_applet>
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
     $<TARGET_OBJECTS:aether_test_mode_filter_presets>
     $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
     src/gui/FrequencyEntryParser.cpp
@@ -12924,6 +13009,8 @@ if(TARGET Qt6::WebSockets)
 endif()
 
 set(AETHER_SETTINGS_CONSUMERS
+    dsp_advanced_parameters_test
+    dsp_advanced_parameters_gui_test
     automation_pan_close_reason_test
     flex_command_session_test
     flex_lan_session_test
@@ -13254,6 +13341,7 @@ set(AETHER_SETTINGS_CONSUMERS
     peripheral_auth_dialog_test
     peripheral_auth_handshake_test
     automation_sensitive_grab_command_test
+    mqtt_applet_lazy_keychain_test
 )
 foreach(_settings_consumer IN LISTS AETHER_SETTINGS_CONSUMERS)
     if(TARGET ${_settings_consumer})
@@ -13266,6 +13354,7 @@ endforeach()
 # library as AetherSDR so moving QtWidgets out of aethercore cannot silently
 # leave these harnesses with unresolved bridge symbols.
 set(AETHER_AUTOMATION_SERVER_TESTS
+    dsp_advanced_parameters_gui_test
     dax_tx_ownership_test
     dax_tx_applet_test
     automation_lab_test

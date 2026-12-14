@@ -3669,7 +3669,7 @@ When this client has no stream and another client holds the selected one, the
 
 `feed` holds those counters: blocks in on the DAX path, packets sent
 (FlexRadio), blocks handed to the host modulator (Hermes-Lite 2), and blocks
-dropped inside the audio engine by reason (`wspr_active`,
+dropped inside the audio engine by reason (`wspr_active`, `rade_active`, `dax_tx_mode_off`,
 `stream_not_selected`, `no_tx_context`, `radio_not_transmitting`,
 `mic_voice_active`, `input_rejected`). Final stream-permit refusals count packets
 in `packets_dropped` and `dropped.packet_not_permitted`. Only whole input-block
@@ -3678,8 +3678,15 @@ refusals enter `blocks_dropped`. The snapshot includes
 `last_outcome_seq` and `keyed_seq` (stamped on the radio's rising transmit edge). `blocks_in` also counts audio AetherSDR sends on that path itself: the WSPR
 beacon, the AX.25 modem, RADE, the voice keyer and TX Playback. `packets_sent`
 means the packet left the audio engine: one refused at the very end of an over
-is still counted. On Linux and macOS, bridge audio stopped before the engine
-(RADE active, or the engine's DAX TX mode off) is not counted by either layer. `feed.tci` is the TCI layer's count
+is still counted. On Linux and macOS, AetherSDR checks the DAX bridge when
+a block arrives and again when the audio engine handles it. If RADE owns audio
+at either check, the block counts as `rade_active`. Otherwise, DAX TX mode off
+at either check counts as `dax_tx_mode_off`. These drops are ordered by arrival.
+A queued drop from before key-up still increments the totals but cannot set
+the current verdict or replace a newer outcome. The engine's DAX TX mode is reported as
+`audio_devices.dax_tx_mode` in the Slice Troubleshooting report. A `rade_active` drop does not set
+`last_drop` or `last_outcome`: RADE's own modem audio decides the over, so a
+program left playing into the bridge does not fail it. `feed.tci` is the TCI layer's count
 of frames that never got that far (`not_tx_client`, `tx_context_closed`,
 `malformed`, with its own `last_outcome`: `none`, `forwarded` or `dropped`); it
 is null only when the app has no TCI server object. A new drop reason is
@@ -5761,6 +5768,20 @@ waterfall rate still follow their existing radio-publication paths; this change
 does not establish whether their setters echo on every firmware version.
 The aetherd panadapter resource exposes the same Average/FPS request provenance
 and last radio publications as the bridge, including same-value confirmations.
+
+### Advanced radio DSP observations
+
+`get slice <id>` includes `advancedDsp`, with 17 neutral parameter names
+(`nrDelay`, `nrWindow`, `nrIsdft`, `nrAdapt`, corresponding `anf*`,
+`nrlDelay`/`nrlTaps`/`nrlLeakage`, corresponding `anfl*`, `anftMinDb`,
+`anftToneDiff`, `nrfWindow`). Unobserved values are JSON null. Mode choices are
+canonical strings; numbers are validated radio reports. Requests do not update
+these observations. Open the DSP tab and click `advancedDspButton` to show
+`advancedDspControls`. Select an algorithm by its tab label on `advancedDspAlgorithm`.
+For each parameter, `nrDelayConfirmed`, `nrDelayEditor`, `nrDelayApply` and
+`nrDelayError` illustrate the naming pattern. Editing alone sends no command.
+Apply requests one field on the current owned slice. The radio, mode, session
+and entitlement checks still apply.
 
 ### VOX shortcut admission probe
 
