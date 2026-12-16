@@ -84,6 +84,11 @@ inline constexpr QLatin1String kSpotSelectedTopic {"aethersdr/spot/selected"};
 // Used by Auto ESC to recall the saved phase/gain for that heading.
 inline constexpr QLatin1String kRotorHeadingTopic {"aethersdr/rotor/heading"};
 
+// Load a radio global profile by name from a station controller: the plain
+// profile name, or {"name":"2M SSB"}. Loaded through the same path as the
+// Profiles menu, so the pans and layout settle the same way (w5blf-custom).
+inline constexpr QLatin1String kProfileLoadTopic {"aethersdr/profile/load"};
+
 // Describes one internal MQTT topic for display in the settings dialog and
 // for driving the subscription/publish lists.  Topics with gateable=false
 // (antenna alias) are always active and shown grayed-out in the dialog.

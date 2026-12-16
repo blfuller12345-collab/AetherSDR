@@ -340,6 +340,8 @@ const QVector<InternalMqttTopicDef>& internalMqttSubscribeTopicDefs()
           QStringLiteral("AX.25 transmit"),           true  },
         { QString(kRotorHeadingTopic),
           QStringLiteral("Beam heading (Auto ESC remembers settings per heading)"), true },
+        { QString(kProfileLoadTopic),
+          QStringLiteral("Load global profile by name (station controller)"), true },
     };
     return defs;
 }

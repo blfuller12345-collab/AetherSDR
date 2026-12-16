@@ -187,6 +187,36 @@ void MainWindow::wireSpotSubsystem()
         RotorHeadingFeed::instance().handlePayload(payload);
     });
 
+    // aethersdr/profile/load → load a global profile by name, the same call the
+    // Profiles menu makes. Refused while transmitting or for an unknown name.
+    connect(m_mqttClient, &MqttClient::messageReceived,
+            this, [this](const QString& topic, const QByteArray& payload) {
+        if (topic != QString::fromLatin1(kProfileLoadTopic)) return;
+        if (!isMqttTopicEnabled(QString::fromLatin1(kProfileLoadTopic))) return;
+        QString name;
+        const QJsonDocument doc = QJsonDocument::fromJson(payload);
+        if (doc.isObject())
+            name = doc.object().value(QStringLiteral("name")).toString();
+        else
+            name = QString::fromUtf8(payload);
+        name = name.trimmed();
+        if (name.isEmpty()) return;
+        if (!m_radioModel.isConnected()) {
+            qCWarning(lcMqtt) << "profile/load ignored: no radio connected";
+            return;
+        }
+        if (m_radioModel.isRadioTransmitting()) {
+            qCWarning(lcMqtt) << "profile/load ignored while transmitting:" << name;
+            return;
+        }
+        if (!m_radioModel.globalProfiles().contains(name)) {
+            qCWarning(lcMqtt) << "profile/load ignored: no global profile named" << name;
+            return;
+        }
+        qCInfo(lcMqtt) << "profile/load:" << name;
+        m_radioModel.loadGlobalProfile(name);
+    });
+
     // aethersdr/cw/transmit → CWX keyer.
     // Payload: {"text":"de k5ptb","speed_wpm":28,"pitch_hz":600}
     // speed_wpm and pitch_hz are optional; absent = use current radio settings.
