@@ -41,12 +41,17 @@ void DxClusterClient::initialize()
 
     m_reconnectTimer->setSingleShot(true);
     connect(m_reconnectTimer, &QTimer::timeout, this, &DxClusterClient::onReconnectTimer);
+
+    m_watchdogTimer = new QTimer(this);
+    m_watchdogTimer->setInterval(kWatchdogTickMs);
+    connect(m_watchdogTimer, &QTimer::timeout, this, &DxClusterClient::onWatchdogTick);
 }
 
 DxClusterClient::~DxClusterClient()
 {
     m_intentionalDisconnect = true;
     if (m_reconnectTimer) m_reconnectTimer->stop();
+    if (m_watchdogTimer) m_watchdogTimer->stop();
     m_logFile.close();
     if (m_socket && m_socket->state() != QAbstractSocket::UnconnectedState)
         m_socket->abort();
@@ -94,6 +99,7 @@ void DxClusterClient::disconnect()
 {
     m_intentionalDisconnect = true;
     m_reconnectTimer->stop();
+    m_watchdogTimer->stop();
     if (m_connected) {
         m_socket->write("bye\r\n");
         m_socket->flush();
@@ -116,6 +122,9 @@ void DxClusterClient::onConnected()
     qCDebug(lcDxCluster) << "DxClusterClient: TCP connected to" << m_host;
     m_connected = true;
     m_reconnectAttempts = 0;
+    m_lastRxMs = QDateTime::currentMSecsSinceEpoch();
+    m_probeSentMs = 0;
+    m_watchdogTimer->start();
 
     // Open log file (truncate on each new connection)
     m_logFile.close();
@@ -136,6 +145,8 @@ void DxClusterClient::onDisconnected()
     bool wasConnected = m_connected;
     m_connected = false;
     m_loggedIn = false;
+    m_watchdogTimer->stop();
+    m_probeSentMs = 0;
 
     if (wasConnected)
         emit disconnected();
@@ -168,6 +179,34 @@ void DxClusterClient::scheduleReconnect()
     m_reconnectAttempts++;
 }
 
+void DxClusterClient::onWatchdogTick()
+{
+    if (!m_connected || !m_loggedIn) {
+        return;
+    }
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (m_probeSentMs == 0) {
+        if (now - m_lastRxMs >= kIdleProbeMs) {
+            qCDebug(lcDxCluster) << "DxClusterClient:" << m_host
+                                 << "quiet for" << (now - m_lastRxMs) / 1000 << "s, probing";
+            m_probeSentMs = now;
+            sendCommand(QStringLiteral("sh/time"));
+        }
+        return;
+    }
+    if (now - m_probeSentMs < kProbeReplyMs) {
+        return;
+    }
+    qCWarning(lcDxCluster) << "DxClusterClient:" << m_host
+                           << "did not answer the idle probe, reconnecting";
+    emit connectionError(QStringLiteral("No data from cluster, reconnecting"));
+    m_probeSentMs = 0;
+    m_socket->abort();
+    if (m_watchdogTimer->isActive()) {  // abort() did not deliver disconnected()
+        onDisconnected();
+    }
+}
+
 void DxClusterClient::onReconnectTimer()
 {
     if (m_intentionalDisconnect) return;
@@ -192,6 +231,8 @@ void DxClusterClient::stripTelnetIAC()
 
 void DxClusterClient::onReadyRead()
 {
+    m_lastRxMs = QDateTime::currentMSecsSinceEpoch();
+    m_probeSentMs = 0;
     m_readBuffer.append(m_socket->readAll());
     // Cap check goes *after* stripTelnetIAC() so a flood of IAC noise that
     // compresses away doesn't spuriously trip the limit.

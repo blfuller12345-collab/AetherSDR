@@ -43,8 +43,21 @@ void FreeDvClient::initialize()
 
     // Engine.IO ping keepalive — reply is handled in handleEngineIO
     connect(m_pingTimer, &QTimer::timeout, this, [this] {
-        if (m_ws->state() == QAbstractSocket::ConnectedState)
-            m_ws->sendTextMessage("2");  // client-side ping
+        if (m_ws->state() != QAbstractSocket::ConnectedState) {
+            return;
+        }
+        const qint64 silentMs = QDateTime::currentMSecsSinceEpoch() - m_lastRxMs;
+        if (silentMs > 2LL * m_pingIntervalMs + kSilenceSlackMs) {
+            qCWarning(lcDxCluster) << "FreeDvClient: no data for" << silentMs / 1000
+                                   << "s, reconnecting";
+            emit connectionError(QStringLiteral("No data from FreeDV Reporter, reconnecting"));
+            m_ws->abort();
+            if (m_pingTimer->isActive()) {  // abort() did not deliver disconnected()
+                onWsDisconnected();
+            }
+            return;
+        }
+        m_ws->sendTextMessage("2");  // client-side ping
     });
 }
 
@@ -155,6 +168,7 @@ void FreeDvClient::onReconnectTimer()
 
 void FreeDvClient::onWsTextMessage(const QString& message)
 {
+    m_lastRxMs = QDateTime::currentMSecsSinceEpoch();
     if (message.isEmpty()) return;
     handleEngineIO(message);
 }

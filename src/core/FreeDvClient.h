@@ -144,6 +144,10 @@ private:
     bool    m_inBulkUpdate{false};
     int     m_reconnectAttempts{0};
     int     m_pingIntervalMs{25000};
+    qint64  m_lastRxMs{0};  // wall time of the last message from the server
+    // A dead link can stay "connected" with no error; this much silence
+    // (two ping cycles plus slack) means reconnect.
+    static constexpr int kSilenceSlackMs = 20000;
 
     static constexpr const char* WsUrl =
         "wss://qso.freedv.org/socket.io/?EIO=4&transport=websocket";
