@@ -1354,6 +1354,8 @@ set(GUI_SOURCES
     src/gui/MainWindow_Spots.cpp
     src/gui/MainWindow_LastSession.cpp
     src/gui/MainWindow_NightBlank.cpp
+    src/gui/MainWindow_Beacon.cpp
+    src/gui/FlexBeaconController.cpp
     src/gui/NightBlanker.cpp
     src/gui/MainWindow_SwrSweep.cpp
     src/gui/MainWindow_AetherClock.cpp

@@ -379,6 +379,8 @@ Q_SIGNALS:
     // pick was refused rather than offering invented ANT1/ANT2
     // (AntennaChoiceGate.h). MainWindow announces it.
     void antennaChoiceRefused(bool tx);
+    // TX antenna menu "Beacon..." entry (w5blf-custom 2m beacon).
+    void beaconRequested();
     void autoSqlMarginDbChanged(int dB);
     // Emitted when the wheel tunes by step so MainWindow can apply the shared
     // tuning/reveal policy.

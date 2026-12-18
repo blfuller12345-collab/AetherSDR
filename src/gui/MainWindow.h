@@ -129,6 +129,7 @@ class QMessageBox;
 class QAbstractSlider;
 class QMediaDevices;
 class QPushButton;
+class QHBoxLayout;
 class QShowEvent;
 class QWindow;
 class QSystemTrayIcon;
@@ -146,6 +147,7 @@ enum class RadioSliceSelectionSource;
 
 class AetherClockApplet;
 class NightBlanker;
+class FlexBeaconController;
 class Ft8SpotFeed;
 class RadioAgentClient;
 class WsprSpotFeed;
@@ -576,6 +578,17 @@ private:
     NightBlanker* m_nightBlanker{nullptr};
     void setupNightBlanking(QMenu* viewMenu);
     void publishNightBlankSchedule();
+    // 2m CW beacon on its own slice (w5blf-custom, MainWindow_Beacon.cpp).
+    FlexBeaconController* m_flexBeacon{nullptr};
+    QPushButton* m_beaconButton{nullptr};
+    bool m_beaconAskOpen{false};
+    FlexBeaconController* flexBeacon();
+    void setupFlexBeaconMqtt();
+    void setupBeaconStatusButton(QHBoxLayout* hbox);
+    void setupFlexBeaconMenu(QMenu* viewMenu);
+    void showFlexBeaconDialog();
+    void askBeaconOffForTransmit();
+    void updateBeaconButton();
     void maybeRestoreLastSession();
     void saveLastSessionProfile();
     BandStackPreselectResult preselectBandStackForTune(SliceModel* slice, double mhz,

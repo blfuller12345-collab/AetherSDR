@@ -6564,6 +6564,8 @@ void MainWindow::wireVfoWidget(VfoWidget* w, SliceModel* s)
             this, &MainWindow::clearKiwiSdrVirtualAntennaForSlice);
     connect(w, &VfoWidget::antennaChoiceRefused,
             this, &MainWindow::announceAntennaChoiceRefused);
+    connect(w, &VfoWidget::beaconRequested,
+            this, &MainWindow::showFlexBeaconDialog);
     connect(s, &SliceModel::frequencyChanged, this, [this, s](double) {
         updateKiwiSdrVirtualTrackingForSlice(s);
     });

@@ -1113,6 +1113,10 @@ public:
     // keyboard/MIDI toggles share this producer; external clients must bring
     // their own lifetime instead of borrowing it.
     std::shared_ptr<TxController> localTxController();
+    // Station-level transmit gate (w5blf-custom beacon): asked before any TX
+    // activity starts; false refuses it. request is null for legacy paths.
+    using OperatorTxGate = std::function<bool(const TxCoordinator::Request* request)>;
+    void setOperatorTxGate(OperatorTxGate gate) { m_operatorTxGate = std::move(gate); }
     // Trusted composition can wrap only an already acquired independent MOX
     // input for this exact radio/operation. This neither grants nor keys TX.
     bool canBindGrantedPtt(const TxCoordinator::Request& request,
@@ -2614,6 +2618,7 @@ private:
     TransmitServiceCompletion transmitServiceCompletion(const TransmitServiceCompletion& completion,
         const std::shared_ptr<std::atomic_bool>& current);
     std::shared_ptr<TxController> m_localTxController;
+    OperatorTxGate m_operatorTxGate;
     TxCoordinator::Actor m_desktopTxActor;
     TxCoordinator::Operation m_txOperation;
     std::unique_ptr<TxGrantManager> m_independentTxGrants;

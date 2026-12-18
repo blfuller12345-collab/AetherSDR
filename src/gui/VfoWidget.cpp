@@ -922,11 +922,19 @@ void VfoWidget::buildUI()
             act->setStatusTip(ant);
         }
         addStationAntennaMenus(*menu, stations, true);
+        menu->addSeparator();
+        auto* beaconAct = menu->addAction(tr("Beacon..."));
+        beaconAct->setData(QStringLiteral("__w5blf_beacon__"));
+        beaconAct->setToolTip(tr("2m CW beacon on its own slice and panadapter"));
         connect(menu, &QMenu::triggered, this, [this, slice](QAction* sel) {
             if (!sel || !slice) {
                 return;
             }
             const QString token = sel->data().toString();
+            if (token == QLatin1String("__w5blf_beacon__")) {
+                emit beaconRequested();
+                return;
+            }
             if (const auto pick = stationAntennaPickFrom(sel->data())) {
                 const QString refusal = m_radioModel
                     ? m_radioModel->selectStationAntenna(pick->id, pick->token, true)

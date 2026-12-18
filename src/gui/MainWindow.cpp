@@ -6746,6 +6746,7 @@ void MainWindow::buildUI()
     m_txIndicator->installEventFilter(this);
     keyboardOperable(m_txIndicator);
     m_txIndicator->setStyleSheet("QLabel { color: rgba(255,255,255,128); font-weight: bold; font-size: 21px; }");
+    setupBeaconStatusButton(hbox);
     hbox->addWidget(m_txIndicator);
 
     addSep();

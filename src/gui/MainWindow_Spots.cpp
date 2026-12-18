@@ -88,6 +88,7 @@ void MainWindow::wireSpotSubsystem()
     m_appletPanel->mqttApplet()->setMqttClient(m_mqttClient);
     // SOS learns the night blanking hours as soon as the broker link is up.
     connect(m_mqttClient, &MqttClient::connected, this, &MainWindow::publishNightBlankSchedule);
+    setupFlexBeaconMqtt();
 
     connect(m_appletPanel->mqttApplet(), &MqttApplet::connectRequested,
             this, [this](const QString& host, quint16 port,

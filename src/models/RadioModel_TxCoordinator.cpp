@@ -313,6 +313,9 @@ bool RadioModel::beginTxActivity(TxActivity activity, const TxCoordinator::Reque
     if (request && !m_txCoordinator.acceptsRequest(*request)) {
         return false;
     }
+    if (m_operatorTxGate && !m_operatorTxGate(request)) {
+        return false;
+    }
     const unsigned services = static_cast<unsigned>(TxActivity::VoiceKeyer)
         | static_cast<unsigned>(TxActivity::Navtex);
     const bool serviceActivity = static_cast<unsigned>(activity) & services;

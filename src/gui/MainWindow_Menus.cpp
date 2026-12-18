@@ -1390,6 +1390,7 @@ void MainWindow::buildMenuBar()
             [this](bool on) { setCenterPanOnMemoryRecall(on); });
 
     setupNightBlanking(viewMenu);
+    setupFlexBeaconMenu(viewMenu);
 
     // Signal/QRM History Markers live exclusively on the SpotHub Display
     // tab — no View-menu duplicate.  Boot-time state is read here; Display

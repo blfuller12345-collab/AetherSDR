@@ -342,6 +342,8 @@ const QVector<InternalMqttTopicDef>& internalMqttSubscribeTopicDefs()
           QStringLiteral("Beam heading (Auto ESC remembers settings per heading)"), true },
         { QString(kProfileLoadTopic),
           QStringLiteral("Load global profile by name (station controller)"), true },
+        { QStringLiteral("w5blf/sos/stat/flexbeacon"),
+          QStringLiteral("2m beacon go-ahead from SOS"), false },
     };
     return defs;
 }
