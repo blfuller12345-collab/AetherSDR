@@ -146,6 +146,17 @@ void FlexBeaconController::setMqttClient(MqttClient* client)
 
 void FlexBeaconController::handleMqttMessage(const QString& topic, const QByteArray& payload)
 {
+    if (topic == QLatin1String(kSetTopic)) {
+        const QString word = QString::fromUtf8(payload).trimmed().toLower();
+        if (word == QLatin1String("on")) {
+            qCInfo(lcMqtt) << "FlexBeacon: turned ON from SOS";
+            setEnabled(true);
+        } else if (word == QLatin1String("off")) {
+            qCInfo(lcMqtt) << "FlexBeacon: turned OFF from SOS";
+            setEnabled(false);
+        }
+        return;
+    }
     if (topic != QLatin1String(kStatTopic)) {
         return;
     }

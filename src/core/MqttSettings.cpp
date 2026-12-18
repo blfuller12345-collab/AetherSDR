@@ -344,6 +344,8 @@ const QVector<InternalMqttTopicDef>& internalMqttSubscribeTopicDefs()
           QStringLiteral("Load global profile by name (station controller)"), true },
         { QStringLiteral("w5blf/sos/stat/flexbeacon"),
           QStringLiteral("2m beacon go-ahead from SOS"), false },
+        { QStringLiteral("w5blf/sos/stat/flexbeacon_set"),
+          QStringLiteral("2m beacon ON/OFF from the SOS prop page"), false },
     };
     return defs;
 }

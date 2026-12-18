@@ -88,6 +88,8 @@ public:
 
     static constexpr const char* kCmdTopic = "w5blf/sos/cmd/flexbeacon";
     static constexpr const char* kStatTopic = "w5blf/sos/stat/flexbeacon";
+    // SOS prop page 2m beacon OFF / ON AIR buttons: "on" | "off" (not retained).
+    static constexpr const char* kSetTopic = "w5blf/sos/stat/flexbeacon_set";
 
 signals:
     void changed();
