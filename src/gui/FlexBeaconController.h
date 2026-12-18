@@ -104,6 +104,9 @@ private:
     bool sosBandCheck() const;
 
     void startSetup();
+    void createBeaconPan();
+    bool borrowDiversityPair();
+    void returnDiversityPair();
     void onPanCreated(const QString& panId);
     void onSliceCreated(const SliceCreationResult& result);
     void finishSetup();
@@ -139,6 +142,14 @@ private:
     CreatedSliceReceipt m_receipt;
     int m_sliceId{-1};
     quint64 m_setupGeneration{0};
+
+    // Second diversity pair borrowed when the radio has no free slice:
+    // diversity is switched off on its parent (the child slice closes) and
+    // switched back on, with the same ESC, when the beacon stops.
+    int m_borrowedDivParentId{-1};
+    bool m_borrowedEscEnabled{false};
+    float m_borrowedEscGain{0.0f};
+    float m_borrowedEscPhase{0.0f};
 
     // What to put back
     int m_prevTxSliceId{-1};

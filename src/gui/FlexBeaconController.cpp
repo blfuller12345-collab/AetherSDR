@@ -114,6 +114,7 @@ FlexBeaconController::FlexBeaconController(RadioModel& radio, QObject* parent)
         m_receipt = {};
         m_sliceId = -1;
         m_savedValid = false;
+        m_borrowedDivParentId = -1;
         m_tx.reset();
         ++m_setupGeneration;
         if (m_state != State::Hold) {
@@ -473,8 +474,32 @@ void FlexBeaconController::startSetup()
             break;
         }
     }
-    const quint64 generation = ++m_setupGeneration;
+    ++m_setupGeneration;
     setState(State::Starting);
+    // FLEX-8600: 4 slices. The 2m SSB diversity profile uses all of them, so
+    // borrow the second diversity pair and give it back when the beacon stops.
+    const int maxSlices = m_radio.maxSlices();
+    if (maxSlices > 0 && m_radio.slices().size() >= maxSlices && m_borrowedDivParentId < 0) {
+        if (!borrowDiversityPair()) {
+            m_problem = tr("no free slice");
+            m_retryAtMs = nowMs() + kRetryMs;
+            setState(State::Off);
+            return;
+        }
+        const quint64 generation = m_setupGeneration;
+        QTimer::singleShot(2000, this, [this, generation] {
+            if (generation == m_setupGeneration && m_state == State::Starting) {
+                createBeaconPan();
+            }
+        });
+        return;
+    }
+    createBeaconPan();
+}
+
+void FlexBeaconController::createBeaconPan()
+{
+    const quint64 generation = m_setupGeneration;
     const QPointer<FlexBeaconController> self(this);
     const ReceiveDispatch dispatched = m_radio.requestPanCreation(this,
         [self, generation](const RadioControlReply& reply, PanadapterModel* pan) {
@@ -482,6 +507,7 @@ void FlexBeaconController::startSetup()
             if (reply.kind != RadioControlReply::Kind::Accepted || !pan) {
                 self->m_problem = tr("no free panadapter");
                 self->m_retryAtMs = nowMs() + kRetryMs;
+                self->returnDiversityPair();
                 self->setState(State::Off);
                 return;
             }
@@ -490,8 +516,57 @@ void FlexBeaconController::startSetup()
     if (dispatched == ReceiveDispatch::Unsupported) {
         m_problem = tr("this radio cannot open a panadapter");
         m_retryAtMs = nowMs() + kRetryMs;
+        returnDiversityPair();
         setState(State::Off);
     }
+}
+
+bool FlexBeaconController::borrowDiversityPair()
+{
+    SliceModel* pick = nullptr;
+    for (SliceModel* s : m_radio.slices()) {
+        if (!s || !s->diversity() || s->isDiversityChild() || s->isTxSlice()) {
+            continue;
+        }
+        if (!pick || s->sliceId() > pick->sliceId()) {
+            pick = s;   // highest letter = the second pair (C/D), never A/B
+        }
+    }
+    if (!pick) {
+        return false;
+    }
+    m_borrowedDivParentId = pick->sliceId();
+    m_borrowedEscEnabled = pick->escEnabled();
+    m_borrowedEscGain = pick->escGain();
+    m_borrowedEscPhase = pick->escPhaseShift();
+    qCInfo(lcMqtt) << "FlexBeacon: borrowing diversity pair on slice" << m_borrowedDivParentId;
+    pick->setDiversity(false);
+    return true;
+}
+
+void FlexBeaconController::returnDiversityPair()
+{
+    const int id = m_borrowedDivParentId;
+    m_borrowedDivParentId = -1;
+    if (id < 0) {
+        return;
+    }
+    SliceModel* parent = m_radio.slice(id);
+    if (!parent) {
+        return;   // closed elsewhere (a profile load); nothing to give back
+    }
+    qCInfo(lcMqtt) << "FlexBeacon: giving back diversity pair on slice" << id;
+    parent->setDiversity(true);
+    const bool esc = m_borrowedEscEnabled;
+    const float gain = m_borrowedEscGain;
+    const float phase = m_borrowedEscPhase;
+    QTimer::singleShot(2000, this, [this, id, esc, gain, phase] {
+        if (SliceModel* p = m_radio.slice(id)) {
+            p->setEscGain(gain);
+            p->setEscPhaseShift(phase);
+            p->setEscEnabled(esc);
+        }
+    });
 }
 
 void FlexBeaconController::onPanCreated(const QString& panId)
@@ -695,13 +770,13 @@ void FlexBeaconController::finishTeardown(State after)
     m_sliceId = -1;
     m_panId.clear();
     m_tx.reset();
-    if (!panId.isEmpty()) {
-        QTimer::singleShot(500, this, [this, panId] {
-            if (m_radio.panadapter(panId)) {
-                m_radio.removePanadapter(panId);
-            }
-        });
-    }
+    QTimer::singleShot(500, this, [this, panId] {
+        if (!panId.isEmpty() && m_radio.panadapter(panId)) {
+            m_radio.removePanadapter(panId);
+        }
+        // The beacon's slice is gone, so the radio has room for the child again.
+        QTimer::singleShot(1000, this, [this] { returnDiversityPair(); });
+    });
     setState(after);
 }
 
