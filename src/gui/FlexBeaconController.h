@@ -158,6 +158,8 @@ private:
     int m_savedTunePower{0};
     bool m_savedBreakIn{false};
     int m_savedWpm{0};
+    bool m_savedSidetone{true};
+    int m_savedSidetoneGain{50};
 
     // Keying
     std::shared_ptr<TxController> m_tx;

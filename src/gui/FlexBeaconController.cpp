@@ -644,10 +644,15 @@ void FlexBeaconController::finishSetup()
     m_savedTunePower = txm.tunePower();
     m_savedBreakIn = txm.cwBreakIn();
     m_savedWpm = m_radio.cwxModel().speed();
+    m_savedSidetone = txm.cwSidetone();
+    m_savedSidetoneGain = txm.monGainCw();
     m_savedValid = true;
     txm.setRfPower(m_settings.drivePercent);
     txm.setTunePower(m_settings.drivePercent);
     txm.setCwBreakIn(true);
+    // Beacon sidetone silent in the shack; put back when the beacon stops.
+    txm.setMonGainCw(0);
+    txm.setCwSidetone(false);
     m_radio.cwxModel().setSpeed(m_settings.wpm);
     m_retryAtMs = 0;
     setState(State::WaitSos);
@@ -743,6 +748,8 @@ void FlexBeaconController::teardown(State after)
         txm.setRfPower(m_savedRfPower);
         txm.setTunePower(m_savedTunePower);
         txm.setCwBreakIn(m_savedBreakIn);
+        txm.setMonGainCw(m_savedSidetoneGain);
+        txm.setCwSidetone(m_savedSidetone);
         m_radio.cwxModel().setSpeed(m_savedWpm);
     }
     m_savedValid = false;
