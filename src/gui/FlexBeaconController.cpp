@@ -594,8 +594,22 @@ void FlexBeaconController::adoptOrCreateSlice()
     if (!onPan.isEmpty()) {
         std::sort(onPan.begin(), onPan.end(),
                   [](SliceModel* a, SliceModel* b) { return a->sliceId() < b->sliceId(); });
-        SliceModel* keep = onPan.takeFirst();
+        // Keep the lowest slice that is not a diversity child. Any diversity
+        // pair the radio restored on this pan is broken up first (the child
+        // closes with it), then every other slice on the pan is closed.
+        SliceModel* keep = nullptr;
+        for (SliceModel* s : onPan) {
+            if (!s->isDiversityChild()) { keep = s; break; }
+        }
+        if (!keep) { keep = onPan.first(); }
+        for (SliceModel* s : onPan) {
+            if (s->diversity() && !s->isDiversityChild()) {
+                qCInfo(lcMqtt) << "FlexBeacon: diversity off on restored slice" << s->sliceId();
+                s->setDiversity(false);
+            }
+        }
         for (SliceModel* extra : onPan) {
+            if (extra == keep || extra->isDiversityChild()) { continue; }
             qCInfo(lcMqtt) << "FlexBeacon: closing extra slice" << extra->sliceId() << "on the beacon pan";
             m_radio.removeSlice(extra->sliceId());
         }
@@ -644,6 +658,9 @@ void FlexBeaconController::onSliceCreated(const SliceCreationResult& result)
 void FlexBeaconController::useBeaconSlice(SliceModel* slice)
 {
     m_sliceId = slice->sliceId();
+    if (slice->diversity()) {
+        slice->setDiversity(false);   // the beacon is never part of a diversity pair
+    }
     connect(slice, &SliceModel::txSliceChanged, this, [this](bool tx) {
         if (tx || m_ownKeyChange) { return; }
         if (m_state == State::WaitSos || m_state == State::Keying
