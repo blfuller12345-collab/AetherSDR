@@ -109,6 +109,8 @@ private:
     void returnDiversityPair();
     void onPanCreated(const QString& panId);
     void onSliceCreated(const SliceCreationResult& result);
+    void adoptOrCreateSlice();
+    void useBeaconSlice(SliceModel* slice);
     void finishSetup();
     void teardown(State after);
     void finishTeardown(State after);

@@ -572,6 +572,39 @@ void FlexBeaconController::returnDiversityPair()
 void FlexBeaconController::onPanCreated(const QString& panId)
 {
     m_panId = panId;
+    // The radio can bring a new panadapter up with slices already on it (it
+    // restores the last closed pan). Give it a moment, then use one of those
+    // rather than asking for another slice the radio may not have.
+    const quint64 generation = m_setupGeneration;
+    QTimer::singleShot(1200, this, [this, generation] {
+        if (generation == m_setupGeneration && m_state == State::Starting) {
+            adoptOrCreateSlice();
+        }
+    });
+}
+
+void FlexBeaconController::adoptOrCreateSlice()
+{
+    QList<SliceModel*> onPan;
+    for (SliceModel* s : m_radio.slices()) {
+        if (s && s->panId() == m_panId) {
+            onPan.append(s);
+        }
+    }
+    if (!onPan.isEmpty()) {
+        std::sort(onPan.begin(), onPan.end(),
+                  [](SliceModel* a, SliceModel* b) { return a->sliceId() < b->sliceId(); });
+        SliceModel* keep = onPan.takeFirst();
+        for (SliceModel* extra : onPan) {
+            qCInfo(lcMqtt) << "FlexBeacon: closing extra slice" << extra->sliceId() << "on the beacon pan";
+            m_radio.removeSlice(extra->sliceId());
+        }
+        qCInfo(lcMqtt) << "FlexBeacon: using slice" << keep->sliceId() << "that came with the pan";
+        m_receipt = {};
+        useBeaconSlice(keep);
+        return;
+    }
+    const QString panId = m_panId;
     SliceCreateRequest request;
     request.panId = panId;
     request.frequencyHz = m_settings.frequencyMhz * 1.0e6;
@@ -605,6 +638,11 @@ void FlexBeaconController::onSliceCreated(const SliceCreationResult& result)
         return;
     }
     m_receipt = result.created;
+    useBeaconSlice(slice);
+}
+
+void FlexBeaconController::useBeaconSlice(SliceModel* slice)
+{
     m_sliceId = slice->sliceId();
     connect(slice, &SliceModel::txSliceChanged, this, [this](bool tx) {
         if (tx || m_ownKeyChange) { return; }
