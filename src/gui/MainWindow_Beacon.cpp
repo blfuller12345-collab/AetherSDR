@@ -182,7 +182,7 @@ void MainWindow::showFlexBeaconDialog()
     form->addRow(tr("CW speed:"), wpm);
     form->addRow(tr("Long tone:"), tone);
     form->addRow(tr("Pause between sends:"), gap);
-    form->addRow(tr("Drive (about 10 W at 33%):"), drive);
+    form->addRow(tr("Drive (10 W at 40%):"), drive);
 
     auto* status = new QLabel(dlg);
     status->setWordWrap(true);
@@ -197,7 +197,7 @@ void MainWindow::showFlexBeaconDialog()
     connect(onOff, &QPushButton::clicked, dlg, [beacon] { beacon->setEnabled(!beacon->isEnabled()); });
 
     auto* note = new QLabel(tr("Frequency is limited to 144.275-144.300 MHz, where a beacon may run "
-                               "unattended. Drive is capped at 34% (about 10 W). Saving while the "
+                               "unattended. Drive is capped at 40% (10 W). Saving while the "
                                "beacon runs reopens its slice with the new settings."), dlg);
     note->setWordWrap(true);
 

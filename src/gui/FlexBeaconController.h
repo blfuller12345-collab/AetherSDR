@@ -33,12 +33,12 @@ struct FlexBeaconSettings {
     int wpm{15};
     int toneSeconds{10};
     int gapSeconds{5};
-    int drivePercent{33};      // about 10 W out of the Q5 (100% = 30 W)
+    int drivePercent{40};      // 10 W out of the Q5 (Bird: 1% = 0.5 W, 10% = 1 W, 40% = 10 W)
 
     static constexpr double kMinMhz = 144.275;   // FCC 97.203(d) automatic-control segment
     static constexpr double kMaxMhz = 144.300;
     static constexpr int kMaxWpm = 20;
-    static constexpr int kMaxDrivePercent = 34; // 10 W ceiling
+    static constexpr int kMaxDrivePercent = 40; // 10 W ceiling (measured)
 
     static FlexBeaconSettings load();
     void save() const;
