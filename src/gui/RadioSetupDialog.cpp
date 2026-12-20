@@ -13,6 +13,7 @@
 #include "models/CwDecodeSettings.h"
 #include "RttyDecodeSettings.h"
 #include "ScopedChildWidget.h"
+#include "CanonMessageBox.h"
 #include "GuardedSlider.h"
 #include "MixerControlAvailability.h"
 #include "ComboStyle.h"
@@ -57,7 +58,7 @@
 #include "core/SpeConnection.h"
 #include "core/VkampConnection.h"
 #include "core/RfkitConnection.h"
-#include "core/backends/flex/WanConnection.h"   // PinnedCertInfo + WanCertCache (#2951)
+#include "models/SmartLinkAccountModel.h"
 #include "core/CallsignLookupService.h"
 #include "core/QrzLookupSettings.h"
 #include "core/UlanziDialMappings.h"
@@ -84,6 +85,7 @@
 #include <QSlider>
 #include <QComboBox>
 #include <QSpinBox>
+#include <QDoubleSpinBox>
 #include <QCheckBox>
 #include <QDoubleValidator>
 #include <QTimer>
@@ -133,6 +135,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #include "core/ThemeManager.h"
 #include "RadioSetupDialogCommon.h"
@@ -1006,11 +1009,15 @@ QPushButton[rsButton="select"]:checked {
     background: {{color.canon.cyan}};
     border-color: {{color.canon.cyan}};
 }
-QPushButton[rsButton="mute"]:checked,
-QPushButton[rsButton="danger"] {
+QPushButton[rsButton="mute"]:checked {
     color: {{color.accent.danger}};
     background: {{color.toggle.footer.danger.background.checked}};
     border-color: {{color.accent.danger}};
+}
+QPushButton[rsButton="danger"] {
+    color: {{color.canon.danger}};
+    background: {{color.toggle.footer.danger.background.checked}};
+    border-color: {{color.canon.danger}};
 }
 QPushButton[rsButton="danger"]:hover {
     background: {{color.toggle.footer.danger.background.hover}};
@@ -1191,13 +1198,14 @@ RadioSetupDialog::RadioSetupDialog(RadioModel* model, AudioEngine* audio,
                                    QWidget* parent,
                                    Kat500Model* kat500, Kxpa100Model* kxpa100,
                                    RfkitConnection* rfkit,
-                                   MicrohamTrioModel* trio)
+                                   MicrohamTrioModel* trio,
+                                   Lp500Connection* lp500)
     : CanonWindow(QStringLiteral("Radio Setup"), parent, Kind::Workspace),
       m_model(model), m_audio(audio),
       m_tgxl(tgxl), m_pgxl(pgxl), m_ag(ag),
       m_kiwiSdrManager(kiwiSdrManager), m_acom(acom), m_spe(spe), m_vkamp(vkamp), m_lpMeter(lpMeter),
       m_kpa1500(kpa1500), m_rfkit(rfkit), m_kpa500(kpa500), m_kat500(kat500), m_kxpa100(kxpa100),
-      m_trio(trio)
+      m_trio(trio), m_lp500(lp500)
 {
     theme::setContainer(this, QStringLiteral("canon/radioSetup"));
     // Size and position persist under the key it used as a PersistentDialog,
@@ -1329,7 +1337,8 @@ RadioSetupDialog::RadioSetupDialog(RadioModel* model, AudioEngine* audio,
     // its own oscillator" is the question, and a Flex answers it on the Receive
     // page with its own hardware calibration.
     QTreeWidgetItem* calItem = addPage(radioCategory, QStringLiteral("Calibration"),
-        QStringLiteral("frequency calibration ppb ppm oscillator crystal clock error wwv gpsdo zero beat"),
+        QStringLiteral("frequency calibration ppb ppm oscillator crystal clock error wwv gpsdo zero beat "
+                       "level s-meter dbm signal generator"),
         [this] { return buildCalibrationTab(); });
     m_calibrationPageIndex = m_pageIndexes.value(QStringLiteral("Calibration"));
     setNavigationItemHidden(calItem, !m_model->backendCapabilities().hostFrequencyCalibration);
@@ -1901,7 +1910,6 @@ QWidget* RadioSetupDialog::buildRadioTab()
         grid->addWidget(m_multiFlexInfoField, 3, 1);
 
         auto* rebootBtn = new QPushButton(QStringLiteral("Reboot Radio"));
-        setButtonRole(rebootBtn, ButtonRole::Danger);
         // Only enable when actually connected; subscribe so disconnect/reconnect
         // disables/re-enables the button without the user having to reopen the
         // dialog. rebootRadio() also early-returns on disconnected, but the
@@ -1927,13 +1935,16 @@ QWidget* RadioSetupDialog::buildRadioTab()
                                  "once the radio finishes booting.");
             const QPointer<RadioSetupDialog> self(this);
             const QPointer<RadioModel> model(m_model);
-            ScopedChildWidget<QMessageBox> boxOwner(
-                QMessageBox::Warning, QStringLiteral("Reboot Radio"), body,
-                QMessageBox::Ok | QMessageBox::Cancel, this);
-            boxOwner.get()->setDefaultButton(QMessageBox::Cancel);
-            const int ret = boxOwner.get()->exec();
+            ScopedChildWidget<CanonMessageBox> boxOwner(QStringLiteral("Reboot Radio"), body, this);
+            boxOwner.get()->setObjectName(QStringLiteral("rebootRadioConfirmation"));
+            QPushButton* cancel =
+                boxOwner.get()->addButton(QStringLiteral("Cancel"), CanonMessageBox::Role::Reject);
+            QPushButton* go =
+                boxOwner.get()->addButton(QStringLiteral("OK"), CanonMessageBox::Role::Destructive);
+            boxOwner.get()->setDefaultButton(cancel);
+            boxOwner.get()->exec();
             if (!self || !boxOwner || !model || self->m_model != model.data()
-                || ret != QMessageBox::Ok) {
+                || boxOwner.get()->clickedButton() != go) {
                 return;
             }
             if (model->rebootRadio(rebootSession)) { self->close(); }
@@ -2527,9 +2538,7 @@ QWidget* RadioSetupDialog::buildNetworkTab()
         grid->addWidget(mtuSpin, 5, 1, Qt::AlignLeft);
 
         // VITA-49 UDP receive buffer (SO_RCVBUF). Snap-to-preset slider; the
-        // kernel clamps the grant at net.core.rmem_max, so we show the granted
-        // size live (PanadapterStream::receiveBufferApplied) — the slider never
-        // claims more than the system actually gives. (#3810)
+        // live grant is displayed in the same units as the persisted request.
         static const int kRcvBufPresets[] = {
             256 * 1024, 512 * 1024, 1024 * 1024, 2 * 1024 * 1024, 4 * 1024 * 1024
         };
@@ -2539,6 +2548,21 @@ QWidget* RadioSetupDialog::buildNetworkTab()
                 return QStringLiteral("%1 MB").arg(
                     QString::number(b / (1024.0 * 1024.0), 'g', 3));
             return QStringLiteral("%1 KB").arg(b / 1024);
+        };
+        const auto formatGrant = [fmtBytes](int requested, int kernelBytes) {
+            const int granted = NetworkSettings::vitaReceiveBufferGrant(kernelBytes);
+            if (granted <= 0) {
+                return QStringLiteral("granted: — (applies on connect)");
+            }
+            QString text = QStringLiteral("granted: %1").arg(fmtBytes(granted));
+            if (granted < requested) {
+#ifdef Q_OS_LINUX
+                text += QStringLiteral("  (capped by net.core.rmem_max)");
+#else
+                text += QStringLiteral("  (below request)");
+#endif
+            }
+            return text;
         };
 
         m_vitaReceiveBufferLabel = new QLabel("VITA-49 RX buffer:");
@@ -2557,13 +2581,13 @@ QWidget* RadioSetupDialog::buildNetworkTab()
             "Kernel receive buffer for the VITA-49 stream socket.\n"
             "Larger absorbs panadapter/waterfall bursts so they aren't dropped\n"
             "(dropped packets look like network-stat dips). Default 4 MB.\n"
-            "The system caps this at net.core.rmem_max — see the granted size.");
+            "The granted size accounts for any operating system limit.");
+        const int savedRequest = NetworkSettings::vitaReceiveBufferBytes();
         // Initial position: smallest preset >= the persisted request.
         {
-            const int cur = AetherSDR::NetworkSettings::vitaReceiveBufferBytes();
             int idx = kRcvBufPresetCount - 1;
             for (int i = 0; i < kRcvBufPresetCount; ++i)
-                if (kRcvBufPresets[i] >= cur) { idx = i; break; }
+                if (kRcvBufPresets[i] >= savedRequest) { idx = i; break; }
             bufSlider->setValue(idx);
         }
         auto* bufValLabel = new QLabel(fmtBytes(kRcvBufPresets[bufSlider->value()]));
@@ -2574,10 +2598,10 @@ QWidget* RadioSetupDialog::buildNetworkTab()
         grid->addWidget(bufRow, 6, 1);
 
         auto* bufGrantedLabel = new QLabel;
+        bufGrantedLabel->setObjectName(QStringLiteral("vitaReceiveBufferGranted"));
         if (m_model && m_model->panStream()) {
-            const int g = m_model->panStream()->grantedReceiveBufferBytes();
-            bufGrantedLabel->setText(g > 0 ? QString("granted: %1").arg(fmtBytes(g))
-                                           : QStringLiteral("granted: — (applies on connect)"));
+            bufGrantedLabel->setText(formatGrant(savedRequest,
+                m_model->panStream()->grantedReceiveBufferBytes()));
         }
         m_vitaReceiveBufferStatus = bufGrantedLabel;
         grid->addWidget(bufGrantedLabel, 7, 1);
@@ -2599,11 +2623,8 @@ QWidget* RadioSetupDialog::buildNetworkTab()
         // Live granted-size feedback (cross-thread → queued).
         if (m_model && m_model->panStream()) {
             connect(m_model->panStream(), &PanadapterStream::receiveBufferApplied, this,
-                    [bufGrantedLabel, fmtBytes](int requested, int granted) {
-                QString t = QString("granted: %1").arg(fmtBytes(granted));
-                if (granted < requested)
-                    t += QStringLiteral("  (capped by net.core.rmem_max)");
-                bufGrantedLabel->setText(t);
+                    [bufGrantedLabel, formatGrant](int requested, int kernelBytes) {
+                bufGrantedLabel->setText(formatGrant(requested, kernelBytes));
             });
         }
 
@@ -4313,8 +4334,211 @@ QWidget* RadioSetupDialog::buildCalibrationTab()
     };
     m_calibrationReseed();
 
+    // RX level (S-meter dBm), per radio, through the hl2
+    // levelcal.* verbs (#7842). The backend owns the arithmetic and the store.
+    auto levelReseed = buildLevelCalibrationGroup(vbox);
+    m_calibrationReseed = [frequencyReseed = std::move(m_calibrationReseed), levelReseed] {
+        frequencyReseed();
+        levelReseed();
+    };
+    levelReseed();
+
     vbox->addStretch(1);
     return page;
+}
+
+std::function<void()> RadioSetupDialog::buildLevelCalibrationGroup(QVBoxLayout* vbox)
+{
+    auto* group = new QGroupBox("Receive Level Calibration");
+    auto* gvb = new QVBoxLayout(group);
+    gvb->setSpacing(8);
+
+    auto* intro = new QLabel(
+        "Feed a signal of known level into the antenna input (a signal generator, or "
+        "one through a known attenuator), tune the active slice so the signal is inside "
+        "the receive filter (CW or AM, or offset the dial in SSB), let the S-meter "
+        "settle with no overload showing, enter its level and press Calibrate to Signal. This sets the S-meter at "
+        "every RF gain. The panadapter moves by the same correction, but it draws a "
+        "steady carrier about 6 dB above its S-meter reading. It does not change what "
+        "you hear.");
+    applyLabelStyle(intro);
+    intro->setWordWrap(true);
+    gvb->addWidget(intro);
+
+    auto* row = new QHBoxLayout;
+    row->setSpacing(8);
+    auto* knownLbl = new QLabel("Known level:");
+    applyLabelStyle(knownLbl);
+    row->addWidget(knownLbl);
+
+    auto* knownSpin = new QDoubleSpinBox;
+    knownSpin->setObjectName(QStringLiteral("hl2LevelCalKnownDbm"));
+    knownSpin->setRange(-140.0, 0.0);
+    knownSpin->setDecimals(1);
+    knownSpin->setSingleStep(1.0);
+    knownSpin->setSuffix(QStringLiteral(" dBm"));
+    knownSpin->setValue(-73.0);   // S9 on HF
+    knownSpin->setFixedWidth(120);
+    knownSpin->setAccessibleName(QStringLiteral("Known signal level"));
+    knownSpin->setAccessibleDescription(
+        QStringLiteral("The level of the test signal at the antenna input, in dBm, "
+                       "-140 to 0. -73 dBm is S9 on HF."));
+    knownLbl->setBuddy(knownSpin);
+    row->addWidget(knownSpin);
+
+    auto* calBtn = new QPushButton("Calibrate to Signal");
+    calBtn->setObjectName(QStringLiteral("hl2LevelCalCapture"));
+    calBtn->setAccessibleDescription(
+        QStringLiteral("Reads the active slice's S-meter and stores the correction "
+                       "for this radio."));
+    row->addWidget(calBtn);
+
+    auto* resetBtn = new QPushButton("Reset to Default");
+    resetBtn->setObjectName(QStringLiteral("hl2LevelCalReset"));
+    resetBtn->setAccessibleDescription(
+        QStringLiteral("Returns this radio to the uncalibrated, datasheet-derived level."));
+    row->addWidget(resetBtn);
+    row->addStretch(1);
+    gvb->addLayout(row);
+
+    auto* readout = new QLabel;
+    readout->setObjectName(QStringLiteral("hl2LevelCalReadout"));
+    readout->setWordWrap(true);
+    setTone(readout, Tone::Value);
+    gvb->addWidget(readout);
+
+    auto* status = new QLabel;
+    status->setObjectName(QStringLiteral("hl2LevelCalStatus"));
+    status->setWordWrap(true);
+    gvb->addWidget(status);
+    vbox->addWidget(group);
+
+    auto showReport = [readout](const QVariantMap& m) {
+        const bool calibrated = m.value(QStringLiteral("calibrated")).toBool();
+        readout->setText(
+            QStringLiteral("Full scale %1 dBm at 0 dB RF gain — %2")
+                .arg(m.value(QStringLiteral("fullScaleDbm")).toDouble(), 0, 'f', 1)
+                .arg(calibrated ? QStringLiteral("measured on this radio")
+                                : QStringLiteral("datasheet default, not measured")));
+    };
+    auto setStatus = [status](const QString& text, Tone tone) {
+        status->setText(text);
+        setTone(status, tone);
+        if (!text.isEmpty()) {
+            QAccessibleEvent ev(status, QAccessible::NameChanged);
+            QAccessible::updateAccessibility(&ev);
+        }
+    };
+
+    // Replies arrive synchronously today; the guard keeps an async one safe.
+    QPointer<QLabel> statusGuard(status);
+    auto send = [this, showReport, setStatus, statusGuard](const QString& verb,
+                                                           const QVariant& arg,
+                                                           bool announce) {
+        IRadioBackend* backend = m_model ? m_model->backend() : nullptr;
+        if (!backend || !m_model->backendDeclaresExtension(QStringLiteral("hl2"))) {
+            return false;
+        }
+        constexpr quint64 kLevelCalRequestIdBase = 0x0A00000000000000ull;
+        static quint64 nextId = kLevelCalRequestIdBase;
+        const quint64 requestId = nextId++;
+        auto* guard = new QObject(this);
+        connect(backend, &IRadioBackend::extensionResult, guard,
+                [guard, requestId, showReport, setStatus, statusGuard, verb,
+                 announce](quint64 id, const QVariant& result) {
+            if (id != requestId) {
+                return;
+            }
+            guard->deleteLater();
+            if (!statusGuard) {
+                return;
+            }
+            const QVariantMap m = result.toMap();
+            showReport(m);
+            if (!announce) {
+                return;
+            }
+            if (verb == QLatin1String("levelcal.calibrate")) {
+                setStatus(QStringLiteral("Calibrated: the slice read %1 dBm; full scale is "
+                                         "now %2 dBm.")
+                              .arg(m.value(QStringLiteral("readDbm")).toDouble(), 0, 'f', 1)
+                              .arg(m.value(QStringLiteral("fullScaleDbm")).toDouble(), 0,
+                                   'f', 1),
+                          Tone::Ok);
+            } else {
+                setStatus(QStringLiteral("Reset to the datasheet default."), Tone::Ok);
+            }
+        });
+        connect(backend, &IRadioBackend::extensionError, guard,
+                [guard, requestId, setStatus, statusGuard](quint64 id, const QString& reason) {
+            if (id != requestId) {
+                return;
+            }
+            guard->deleteLater();
+            if (statusGuard) {
+                setStatus(reason, Tone::Error);
+            }
+        });
+        m_model->invokeBackendExtension(QStringLiteral("hl2"), verb, requestId, arg);
+        return true;
+    };
+
+    connect(calBtn, &QPushButton::clicked, this, [this, send, knownSpin, setStatus] {
+        int sliceId = -1;
+        for (SliceModel* s : m_model->slices()) {
+            if (s && s->isActive()) {
+                sliceId = s->sliceId();
+                break;
+            }
+        }
+        if (sliceId < 0) {
+            setStatus(QStringLiteral("No active slice to read."), Tone::Warn);
+            return;
+        }
+        send(QStringLiteral("levelcal.calibrate"),
+             QVariantMap{{QStringLiteral("knownDbm"), knownSpin->value()},
+                         {QStringLiteral("slice"), sliceId}},
+             true);
+    });
+    connect(resetBtn, &QPushButton::clicked, this,
+            [send] { send(QStringLiteral("levelcal.reset"), {}, true); });
+
+    // Same identity rule as the frequency group: no radio, nothing to store against.
+    const QList<QPair<QPointer<QWidget>, QString>> controls{
+        {knownSpin, knownSpin->accessibleDescription()},
+        {calBtn, calBtn->accessibleDescription()},
+        {resetBtn, resetBtn->accessibleDescription()},
+    };
+    // The status line is cleared only when the radio changes, not on every reseed:
+    // unrelated pages reseed this group too.
+    auto lastRadioId = std::make_shared<std::optional<QString>>();
+    return [this, send, controls, readout = QPointer<QLabel>(readout), setStatus,
+            lastRadioId] {
+        if (!readout) {
+            return;
+        }
+        const QString radioId = m_model->settingsScope().radioId();
+        const bool haveRadio = !radioId.isEmpty();
+        const bool offered = haveRadio && send(QStringLiteral("levelcal.get"), {}, false);
+        const QString reason = haveRadio
+            ? QStringLiteral("Unavailable: this radio does not offer a receive level "
+                             "calibration.")
+            : QStringLiteral("Unavailable: connect the radio first.");
+        for (const auto& [w, description] : controls) {
+            if (w) {
+                w->setEnabled(offered);
+                w->setAccessibleDescription(offered ? description : reason);
+                w->setToolTip(offered ? QString() : reason);
+            }
+        }
+        if (!offered) {
+            readout->setText(reason);
+        }
+        if (*lastRadioId != radioId) {
+            *lastRadioId = radioId;
+            setStatus(QString(), Tone::Value);
+        }
+    };
 }
 
 namespace {
@@ -5760,6 +5984,19 @@ void repopulateAudioDeviceCombo(QComboBox* combo,
 
 } // namespace
 
+void RadioSetupDialog::setInputLevelSource(InputLevelSource source)
+{
+    m_inputLevelSource = std::move(source);
+    refreshInputLevel();
+}
+
+void RadioSetupDialog::refreshInputLevel()
+{
+    if (m_inputLevelRefresh) {
+        m_inputLevelRefresh();
+    }
+}
+
 QWidget* RadioSetupDialog::buildAudioTab()
 {
     auto* page = new QWidget;
@@ -6056,6 +6293,66 @@ QWidget* RadioSetupDialog::buildAudioTab()
     outRow->addWidget(outLabel);
     outRow->addWidget(outCombo, 1);
     pcLayout->addLayout(outRow);
+
+    // System input level of the microphone above. Hidden where the platform
+    // cannot report it, and until the owner supplies a source.
+    {
+        auto* levelRow = new QWidget;
+        levelRow->setObjectName(QStringLiteral("micInputLevelRow"));
+        auto* levelLayout = new QHBoxLayout(levelRow);
+        levelLayout->setContentsMargins(0, 0, 0, 0);
+        auto* levelLabel = new QLabel("Input Level:");
+        applyLabelStyle(levelLabel);
+        levelLabel->setFixedWidth(90);
+        auto* levelValue = new QLabel;
+        levelValue->setObjectName(QStringLiteral("micInputLevelValue"));
+        setTone(levelValue, Tone::Value);
+        auto* soundBtn = new QPushButton("Open sound settings");
+        soundBtn->setToolTip("Open the system's sound settings for the microphone.");
+        setButtonRole(soundBtn, ButtonRole::Select);
+        auto* raiseBtn = new QPushButton("Raise input level...");
+        raiseBtn->setObjectName(QStringLiteral("micInputLevelRaise"));
+        setButtonRole(raiseBtn, ButtonRole::Select);
+        levelLayout->addWidget(levelLabel);
+        levelLayout->addWidget(levelValue);
+        levelLayout->addStretch(1);
+        levelLayout->addWidget(soundBtn);
+        levelLayout->addWidget(raiseBtn);
+        pcLayout->addWidget(levelRow);
+        connect(soundBtn, &QPushButton::clicked, this, &RadioSetupDialog::soundSettingsRequested);
+        connect(raiseBtn, &QPushButton::clicked, this, &RadioSetupDialog::raiseInputLevelRequested);
+
+        m_inputLevelRefresh = [this, levelRow, levelValue, raiseBtn] {
+            levelRow->setVisible(m_inputLevelSource.supported);
+            if (!m_inputLevelSource.supported) {
+                return;
+            }
+            QString text = m_inputLevelSource.levelText();
+            if (text.isEmpty()) {
+                text = tr("not reported by this device");
+            }
+            levelValue->setText(text);
+            levelValue->setAccessibleName(tr("System input level %1").arg(text));
+            const bool canRaise = m_inputLevelSource.canRaise();
+            raiseBtn->setEnabled(canRaise);
+            const QString why = canRaise
+                ? tr("Set a higher system input level, after you confirm it.")
+                : tr("Raise is unavailable if the microphone was silent or the device cannot "
+                     "raise its input level.");
+            raiseBtn->setToolTip(why);
+            raiseBtn->setAccessibleDescription(why);
+        };
+        // The system can change the level at any time; re-read while it is shown.
+        auto* levelTimer = new QTimer(levelRow);
+        levelTimer->setInterval(1000);
+        connect(levelTimer, &QTimer::timeout, levelRow, [this, levelRow] {
+            if (levelRow->isVisible()) {
+                m_inputLevelRefresh();
+            }
+        });
+        levelTimer->start();
+        m_inputLevelRefresh();
+    }
 
     auto* promptCheck = new QCheckBox("Prompt on Audio Device Changes");
     promptCheck->setToolTip("Show the Audio Device Detected dialog when a new PC audio device appears.");
@@ -10625,7 +10922,7 @@ QWidget* RadioSetupDialog::buildSmartLinkTab()
         auto* item = table->item(row, 0);
         if (!item) return;
         const QString host = item->text();
-        WanCertCache::forgetPinnedCert(host);
+        SmartLinkAccountModel::forgetPinnedCertificate(host);
         refreshPinnedCertsTable();
     });
 
@@ -10641,7 +10938,7 @@ QWidget* RadioSetupDialog::buildSmartLinkTab()
         if (!self || !boxOwner || reply != QMessageBox::Yes) {
             return;
         }
-        WanCertCache::forgetAllPinnedCerts();
+        SmartLinkAccountModel::forgetAllPinnedCertificates();
         self->refreshPinnedCertsTable();
     });
 
@@ -10655,7 +10952,7 @@ QWidget* RadioSetupDialog::buildSmartLinkTab()
 void RadioSetupDialog::refreshPinnedCertsTable()
 {
     if (!m_pinnedCertsTable) return;
-    const QVector<PinnedCertInfo> pins = WanCertCache::listPinnedCerts();
+    const QVector<PinnedCertInfo> pins = SmartLinkAccountModel::pinnedCertificates();
     m_pinnedCertsTable->setRowCount(pins.size());
     for (int i = 0; i < pins.size(); ++i) {
         const PinnedCertInfo& pin = pins.at(i);

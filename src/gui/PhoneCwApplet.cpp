@@ -160,9 +160,11 @@ void PhoneCwApplet::setMonitorAvailable(bool available)
     }
 }
 
-void PhoneCwApplet::setSelectableMicInputs(bool selectable)
+void PhoneCwApplet::setSelectableMicInputs(bool selectable, const QStringList& inputs)
 {
     m_selectableMicInputs = selectable;
+    m_micInputSet = selectable ? inputs : QStringList{};
+    const bool flexConnectors = selectable && m_micInputSet.isEmpty();
     // +ACC mixes the rear ACCESSORY connector in with the selected input --
     // the same Flex connector family as the MIC/BAL/LINE/ACC entries the combo
     // below collapses to PC, and the same `mic acc` wire text a radio without a
@@ -172,17 +174,19 @@ void PhoneCwApplet::setSelectableMicInputs(bool selectable)
     // (theme-style-guide.md, Three-state controls); a tooltip alone is never
     // announced.
     if (m_accBtn) {
-        m_accBtn->setEnabled(selectable);
-        if (selectable) {
+        m_accBtn->setEnabled(flexConnectors);
+        if (flexConnectors) {
             m_accBtn->setToolTip(QString());
             m_accBtn->setAccessibleDescription(
                 QStringLiteral("Enable accessory microphone input"));
         } else {
             const QSignalBlocker blocker(m_accBtn);
             m_accBtn->setChecked(false);
-            const QString reason = QStringLiteral(
-                "Unavailable: this radio has no accessory audio input. It takes "
-                "transmit audio from this computer.");
+            const QString reason = selectable
+                ? QStringLiteral("Unavailable: this radio has no accessory audio input.")
+                : QStringLiteral(
+                      "Unavailable: this radio has no accessory audio input. It takes "
+                      "transmit audio from this computer.");
             m_accBtn->setToolTip(reason);
             m_accBtn->setAccessibleDescription(reason);
         }
@@ -193,11 +197,12 @@ void PhoneCwApplet::setSelectableMicInputs(bool selectable)
     // radio has a mic input we could use", which is exactly the wrong thing to
     // tell someone whose transmission is silent because the radio is listening
     // to its network port. PC is the only source we can actually feed.
-    const QString wanted = selectable ? m_micSourceCombo->currentText()
-                                      : QStringLiteral("PC");
-    const QStringList items = selectable
-        ? QStringList{"MIC", "BAL", "LINE", "ACC", "PC"}
-        : QStringList{"PC"};
+    const QString wanted = !selectable ? QStringLiteral("PC")
+        : (!flexConnectors && m_model) ? m_model->micSelection()
+        : m_micSourceCombo->currentText();
+    const QStringList items = !selectable ? QStringList{"PC"}
+        : flexConnectors ? QStringList{"MIC", "BAL", "LINE", "ACC", "PC"}
+        : m_micInputSet;
     QStringList existing;
     for (int i = 0; i < m_micSourceCombo->count(); ++i)
         existing << m_micSourceCombo->itemText(i);
@@ -417,7 +422,7 @@ void PhoneCwApplet::buildPhonePanel()
                     m_model->setMicLevel(v);
                 const bool clientOwnsGain =
                     m_radeActive
-                    || (m_selectableMicInputs && m_model
+                    || (m_selectableMicInputs && m_model && !m_model->hostModulation()
                         && m_model->micSelection() == QLatin1String("PC"));
                 if (clientOwnsGain)
                     emit micLevelChanged(v);
@@ -682,6 +687,39 @@ void PhoneCwApplet::setSpeechProcessorPresentation(const QString& label, int max
 
 // ── CW sub-panel ─────────────────────────────────────────────────────────────
 
+// The pitch slider covers the usual CW pitches, so one pixel of drag is about
+// one 10 Hz wheel step; the value field keeps the radio's whole range. A radio
+// range that does not overlap 200–1200 keeps its own range on the slider.
+namespace {
+
+constexpr int kPitchSliderMinHz = 200;
+constexpr int kPitchSliderMaxHz = 1200;
+
+struct PitchSliderSpan {
+    int minHz;
+    int maxHz;
+};
+
+PitchSliderSpan pitchSliderSpan(int radioMinHz, int radioMaxHz)
+{
+    const int lo = std::max(radioMinHz, kPitchSliderMinHz);
+    const int hi = std::min(radioMaxHz, kPitchSliderMaxHz);
+    return lo < hi ? PitchSliderSpan{lo, hi} : PitchSliderSpan{radioMinHz, radioMaxHz};
+}
+
+QString pitchSliderDescription(PitchSliderSpan span, int radioMinHz, int radioMaxHz)
+{
+    if (span.minHz == radioMinHz && span.maxHz == radioMaxHz) {
+        return PhoneCwApplet::tr("CW sidetone pitch in Hz, %1 to %2")
+            .arg(radioMinHz).arg(radioMaxHz);
+    }
+    return PhoneCwApplet::tr("CW sidetone pitch in Hz, %1 to %2. "
+                             "The CW pitch frequency field takes %3 to %4.")
+        .arg(span.minHz).arg(span.maxHz).arg(radioMinHz).arg(radioMaxHz);
+}
+
+} // namespace
+
 void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
                                       int maxPitchHz, int pitchStepHz)
 {
@@ -704,16 +742,14 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     }
     m_speedEdit->setAccessibleDescription(
         tr("CW keying speed in words per minute, %1 to %2").arg(minWpm).arg(maxWpm));
+    // The radio's range, not the slider's narrower span, decides whether the
+    // supported range changed.
+    const bool pitchRangeChanged = m_pitchMinHz != minPitchHz
+                                   || m_pitchMaxHz != maxPitchHz;
     m_pitchMinHz = minPitchHz;
     m_pitchMaxHz = maxPitchHz;
     m_pitchStepHz = pitchStepHz;
-    const QSignalBlocker pitchBlocker(m_pitchSlider);
-    const bool pitchRangeChanged = m_pitchSlider->minimum() != minPitchHz
-                                   || m_pitchSlider->maximum() != maxPitchHz;
-    m_pitchSlider->setRange(minPitchHz, maxPitchHz);
-    if (m_model) {
-        m_pitchSlider->setValue(m_model->cwPitch());
-    }
+    syncPitchSlider(m_model ? m_model->cwPitch() : m_pitchSlider->value());
     m_pitchSlider->setSingleStep(pitchStepHz);
     m_pitchSlider->setPageStep(pitchStepHz * 10);
     auto* pitchValidator = qobject_cast<QIntValidator*>(
@@ -728,7 +764,26 @@ void PhoneCwApplet::setCwControlLimits(int minWpm, int maxWpm, int minPitchHz,
     }
     m_pitchEdit->setAccessibleDescription(
         tr("CW sidetone pitch in Hz, %1 to %2").arg(minPitchHz).arg(maxPitchHz));
-    m_pitchSlider->setAccessibleDescription(m_pitchEdit->accessibleDescription());
+}
+
+void PhoneCwApplet::syncPitchSlider(int pitchHz)
+{
+    const QSignalBlocker blocker(m_pitchSlider);
+    PitchSliderSpan span = pitchSliderSpan(m_pitchMinHz, m_pitchMaxHz);
+    // Include the actual pitch so the accessible value and the next wheel
+    // or arrow step start there, even outside the usual CW band.
+    const int pitch = qBound(m_pitchMinHz, pitchHz, m_pitchMaxHz);
+    span.minHz = std::min(span.minHz, pitch);
+    span.maxHz = std::max(span.maxHz, pitch);
+    // Shrinking under a moving pointer would change the drag scale mid-gesture.
+    if (m_pitchSlider->isSliderDown()) {
+        span.minHz = std::max(m_pitchMinHz, std::min(span.minHz, m_pitchSlider->minimum()));
+        span.maxHz = std::min(m_pitchMaxHz, std::max(span.maxHz, m_pitchSlider->maximum()));
+    }
+    m_pitchSlider->setRange(span.minHz, span.maxHz);
+    m_pitchSlider->setValue(pitch);
+    m_pitchSlider->setAccessibleDescription(
+        pitchSliderDescription(span, m_pitchMinHz, m_pitchMaxHz));
 }
 
 void PhoneCwApplet::commitCwPitch(int value)
@@ -747,7 +802,7 @@ void PhoneCwApplet::commitCwPitch(int value)
     }
     const int displayedHz = m_model && m_model->confirmsReceiveCwPitch()
         ? m_model->cwPitch() : hz;
-    m_pitchSlider->setValue(displayedHz);
+    syncPitchSlider(displayedHz);
     m_pitchEdit->setText(QString::number(displayedHz));
 }
 
@@ -879,12 +934,13 @@ void PhoneCwApplet::buildCwPanel()
         row->addSpacing(kGap);
 
         m_pitchSlider = new GuardedSlider(Qt::Horizontal);
-        m_pitchSlider->setRange(m_pitchMinHz, m_pitchMaxHz);
         m_pitchSlider->setSingleStep(m_pitchStepHz);
         m_pitchSlider->setPageStep(m_pitchStepHz * 10);
-        m_pitchSlider->setValue(600);
+        syncPitchSlider(600);
         m_pitchSlider->setAccessibleName(tr("CW pitch"));
-        m_pitchSlider->setAccessibleDescription(tr("CW sidetone pitch in Hz, 100 to 6000"));
+        connect(m_pitchSlider, &QSlider::sliderReleased, this, [this] {
+            syncPitchSlider(m_pitchSlider->value());
+        });
         applyPrimarySliderStyle(m_pitchSlider);
         row->addWidget(m_pitchSlider, 1);
 
@@ -1244,6 +1300,14 @@ void PhoneCwApplet::setTransmitModel(TransmitModel* model)
         if (!m_micSourceCombo) return;
         m_updatingFromModel = true;
         const QSignalBlocker blocker(m_micSourceCombo);
+        if (on && m_selectableMicInputs && !m_micInputSet.isEmpty()) {
+            const int idx = m_micSourceCombo->findText(m_model->micSelection());
+            m_micSourceCombo->setCurrentIndex(idx >= 0 ? idx : 0);
+            m_micSourceCombo->setEnabled(true);
+            m_micSourceCombo->setToolTip(QString());
+            m_updatingFromModel = false;
+            return;
+        }
         if (on) {
             m_micSourceCombo->clear();
             m_micSourceCombo->addItem(QStringLiteral("PC"));
@@ -1261,6 +1325,12 @@ void PhoneCwApplet::setTransmitModel(TransmitModel* model)
         m_updatingFromModel = true;
         const QSignalBlocker blocker(m_micSourceCombo);
         const QString current = m_model->micSelection();
+        if (m_selectableMicInputs && !m_micInputSet.isEmpty()) {
+            const int idx = m_micSourceCombo->findText(current);
+            if (idx >= 0) m_micSourceCombo->setCurrentIndex(idx);
+            m_updatingFromModel = false;
+            return;
+        }
         m_micSourceCombo->clear();
         m_micSourceCombo->addItems(m_model->micInputList());
         int idx = m_micSourceCombo->findText(current);
@@ -1383,7 +1453,7 @@ void PhoneCwApplet::syncPhoneFromModel()
     // adopt that radio value.
     const bool clientOwnsGain =
         m_radeActive
-        || (m_selectableMicInputs
+        || (m_selectableMicInputs && !m_model->hostModulation()
             && m_model->micSelection() == QLatin1String("PC"));
     const QSignalBlocker micLevelBlocker(m_micLevelSlider);
     if (clientOwnsGain) {
@@ -1483,7 +1553,7 @@ void PhoneCwApplet::syncCwFromModel()
     m_holdDelayBtn->setChecked(m_model->holdBreakInDelay());
     updateHoldDelayAffordance();
 
-    m_pitchSlider->setValue(m_model->cwPitch());
+    syncPitchSlider(m_model->cwPitch());
     if (!m_pitchEdit->hasFocus() || m_model->confirmsReceiveCwPitch())
         m_pitchEdit->setText(QString::number(m_model->cwPitch()));
 

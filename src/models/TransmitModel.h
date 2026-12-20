@@ -22,6 +22,8 @@ class QTimer;
 
 namespace AetherSDR {
 
+class ClientQuindarTone;
+
 // ATU tune status values (from FlexLib ATUTuneStatus enum).
 enum class ATUStatus {
     None,
@@ -133,6 +135,11 @@ public:
     // newest command asked for (#6593 review).
     bool    daxSettled()            const { return m_pendingDaxAnswers.isEmpty(); }
     bool    daxRequested()          const { return m_daxRequested; }
+    // Every accepted setDax() call, from any caller, in this process.
+    // RadioModel's transmit-dax hold compares it to tell its own write from a
+    // newer one made during the hold (a TX-slice mode change, the DAX button)
+    // (#7822).
+    quint64 daxWrites()             const { return m_daxWrites; }
     bool    sbMonitor()             const { return m_sbMonitor; }
     int     monGainSb()             const { return m_monGainSb; }
 
@@ -300,6 +307,12 @@ public:
     // Resets to Mox on full unkey so a subsequent hardware/VOX key (which never
     // flows through a source-bearing entry point) is treated as operator TX.
     PttSource activePttSource() const { return m_activePttSource; }
+
+    // Whether an over keyed from this source in this TX mode is the operator
+    // talking, so a radio-side microphone (the HL2 codec) may feed it. Only
+    // MOX/PTT and a footswitch in a voice mode qualify; TCI, DAX, CAT, WSPR,
+    // tune and ATU overs never take it.
+    static bool radioMicrophoneMayFeed(PttSource source, const QString& txMode);
     void      noteActivePttSource(PttSource source) { m_activePttSource = source; }
 
     // ── Command methods (emit typed controlRequested) ──────────────────────
@@ -345,7 +358,9 @@ public:
     // string for the phone-mode gate.  The mode-getter indirection
     // keeps TransmitModel decoupled from RadioModel/SliceModel so the
     // test executables don't need Qt6::Network linkage.
-    void setQuindarTone(class ClientQuindarTone* tone);
+    void setQuindarTone(ClientQuindarTone* tone, std::function<bool()> running = {});
+    bool isQuindarActive() const { return m_quindarActive; }
+    [[nodiscard]] const ClientQuindarTone* quindarTone() const noexcept { return m_quindarTone; }
     using TxModeGetter = std::function<QString()>;
     void setTxModeGetter(TxModeGetter getter);
     using PttPreflight = std::function<QString(PttSource)>;
@@ -670,10 +685,12 @@ private:
     // setDax() tickets still waiting on an answer; see daxSettled().
     QSet<quint64> m_pendingDaxAnswers;
     bool m_daxRequested{false};
+    quint64 m_daxWrites{0};
     quint64 m_lastAnswerTicket{0};
     // See voxStateConfirmed(). Unconfirmed until the radio first reports VOX.
     bool m_voxUnconfirmed{true};
     static ATUStatus parseAtuTuneStatus(const QString& s);
+    void setQuindarActive(bool active);
     bool isPhoneModeForQuindar() const;
     bool runPttPreflight(PttSource source, bool resyncMoxOnBlock = true);
     bool tuneAdmitted();   // #5422: false (pttBlocked emitted, toggle resynced) while CW is keyed
@@ -687,7 +704,10 @@ private:
     PttRelease capturePttRelease(PttRelease release);
 
     // PTT coordinator state (#2262)
-    class ClientQuindarTone* m_quindarTone{nullptr};
+    bool m_quindarActive{false};
+    QTimer* m_introFlash{nullptr};
+    std::function<bool()> m_voiceRunning;
+    ClientQuindarTone*       m_quindarTone{nullptr};
     TxModeGetter             m_txModeGetter;
     PttPreflight             m_pttPreflight;
     TuneAdmission            m_tuneAdmission;   // #5422

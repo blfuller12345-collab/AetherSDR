@@ -15,12 +15,23 @@ TunerModel::TunerModel(QObject* parent)
 
 // ── Status parsing ──────────────────────────────────────────────────────────
 
+void TunerModel::resetModeSource()
+{
+    ++m_modeSourceGeneration;
+    m_reportedOperate.reset();
+    m_reportedBypass.reset();
+}
+
 void TunerModel::setHandle(const QString& handle)
 {
     if (m_handle == handle) return;
     bool wasPres = isPresent();
+    resetModeSource();
     m_handle = handle;
     bool nowPres = isPresent();
+    if (!nowPres) {
+        m_modeReported = false;
+    }
     qCDebug(lcTuner) << "TunerModel: handle set to" << m_handle;
     // An empty handle means the relayed side lost the tuner; a tune reported before
     // that would stay latched and let abortTune() start a tune on an idle tuner, so
@@ -32,6 +43,19 @@ void TunerModel::setHandle(const QString& handle)
     if (wasPres != nowPres)
         emit presenceChanged(nowPres);
     emit stateChanged();
+}
+
+// Only a device removal reported by the connected radio is a relay loss.
+// Radio teardown clears the same handle without signalling a device fault.
+void TunerModel::removeRadioRelay()
+{
+    if (m_handle.isEmpty()) {
+        return;
+    }
+    setHandle({});
+    if (!hasDirectConnection()) {
+        emit relayConnectionLost();
+    }
 }
 
 void TunerModel::applyChanges(const TunerDelta& d)
@@ -51,6 +75,16 @@ void TunerModel::applyChanges(const TunerDelta& d)
     std::optional<bool> pendingTuning;
     bool pttMoved = false;
 
+    if ((d.handle && m_handle != *d.handle)
+        || (d.serialNum && !m_serialNum.isEmpty() && m_serialNum != *d.serialNum)) {
+        resetModeSource();
+    }
+    if (d.operate) {
+        m_reportedOperate = *d.operate;
+    }
+    if (d.bypass) {
+        m_reportedBypass = *d.bypass;
+    }
     if (d.handle && m_handle != *d.handle)           { m_handle = *d.handle;       changed = true; }
     if (d.serialNum && m_serialNum != *d.serialNum) { m_serialNum = *d.serialNum; changed = true; }
     if (d.model && m_model != *d.model)             { m_model = *d.model;         changed = true; }
@@ -77,6 +111,11 @@ void TunerModel::applyChanges(const TunerDelta& d)
     if (d.pttB && m_pttB != *d.pttB) { m_pttB = *d.pttB; changed = true; pttMoved = true; }
 
     const bool nowPresent = isPresent();
+    const bool reported = nowPresent && (m_modeReported || d.operate || d.bypass);
+    if (reported != m_modeReported) {
+        m_modeReported = reported;
+        changed = true;
+    }
     if (wasPresent != nowPresent) {
         emit presenceChanged(nowPresent);
     }
@@ -147,9 +186,14 @@ void TunerModel::clearTuning()
     emit stateChanged();
 }
 
+// A command that repeats the reported mode keeps the report: the tuner may not
+// send a field that did not change.
 void TunerModel::setOperate(bool on)
 {
     if (m_handle.isEmpty() && hasDirectConnection()) {
+        if (m_reportedOperate != on) {
+            m_reportedOperate.reset();
+        }
         m_directConn->sendCommand(QStringLiteral("operate set=%1").arg(on ? 1 : 0));
         return; // the tuner reports the resulting state in its status
     }
@@ -163,6 +207,9 @@ void TunerModel::setOperate(bool on)
         return;
     }
     // Neutral intent → Flex "tgxl set handle=<h> mode=" wire (via RadioModel).
+    if (m_reportedOperate != on) {
+        m_reportedOperate.reset();
+    }
     emit operateRequested(on);
     // Optimistic update: reflect the commanded state immediately so the
     // button label stays in sync even before the radio echoes back.
@@ -172,6 +219,9 @@ void TunerModel::setOperate(bool on)
 void TunerModel::setBypass(bool on)
 {
     if (m_handle.isEmpty() && hasDirectConnection()) {
+        if (m_reportedBypass != on) {
+            m_reportedBypass.reset();
+        }
         m_directConn->sendCommand(QStringLiteral("bypass set=%1").arg(on ? 1 : 0));
         return;
     }
@@ -185,6 +235,9 @@ void TunerModel::setBypass(bool on)
         return;
     }
     // Neutral intent → Flex "tgxl set handle=<h> bypass=" wire (via RadioModel).
+    if (m_reportedBypass != on) {
+        m_reportedBypass.reset();
+    }
     emit bypassRequested(on);
     // Optimistic update: reflect the commanded state immediately so the
     // button label stays in sync even before the radio echoes back.
@@ -344,11 +397,17 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
             emit antennaAChanged(m_antennaA);
         }
     }
+    if (m_handle.isEmpty()) {
+        resetModeSource();
+    }
     m_directConn = conn;
     if (m_directConn) {
         connect(m_directConn, &TgxlConnection::connected, this, [this]() {
             qCDebug(lcTuner) << "TunerModel: direct TGXL connection established";
             bool wasPres = isPresent();
+            if (m_handle.isEmpty()) {
+                resetModeSource();
+            }
             m_directPresence = true;
             if (!wasPres)
                 emit presenceChanged(true);
@@ -357,15 +416,21 @@ void TunerModel::setDirectConnection(TgxlConnection* conn)
         connect(m_directConn, &TgxlConnection::disconnected, this, [this]() {
             qCDebug(lcTuner) << "TunerModel: direct TGXL connection lost";
             m_maxPower = 0.0f;
+            if (m_handle.isEmpty()) {
+                resetModeSource();
+            }
             m_directPresence = false;
             if (m_antennaA != -1) {
                 m_antennaA = -1;
                 emit antennaAChanged(m_antennaA);
             }
-            if (!isPresent())
+            if (!isPresent()) {
+                m_modeReported = false;
                 emit presenceChanged(false);
+            }
             emit directConnectionChanged(false);
         });
+        connect(m_directConn, &TgxlConnection::connectionLost, this, &TunerModel::directConnectionLost);
         // Alerts are pushed to every client, so this arrives whether or not
         // it was this client that asked for the tune.
         connect(m_directConn, &TgxlConnection::alertChanged, this,

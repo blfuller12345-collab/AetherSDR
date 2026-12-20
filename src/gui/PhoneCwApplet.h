@@ -32,7 +32,8 @@ class PhoneCwApplet : public QWidget {
 public:
     // Narrow the mic-source dropdown to PC on a radio whose input this client
     // cannot choose (capability hasSelectableMicInputs). Idempotent.
-    void setSelectableMicInputs(bool selectable);
+    // `inputs` empty: the FlexRadio connectors. Otherwise exactly these, with no +ACC.
+    void setSelectableMicInputs(bool selectable, const QStringList& inputs = {});
     // Dim MON and its volume slider, with the reason, on a radio that declares
     // no transmit monitor (RadioCapabilities::txMonitorControl empty). True
     // restores them. Idempotent.
@@ -173,6 +174,7 @@ private:
 
     QComboBox*   m_micSourceCombo{nullptr};
     bool          m_selectableMicInputs{true};
+    QStringList   m_micInputSet;
     QSlider*     m_micLevelSlider{nullptr};
     QLabel*      m_micLevelLabel{nullptr};
     QPushButton* m_accBtn{nullptr};
@@ -222,6 +224,7 @@ private:
     int m_pitchMinHz{100};
     int m_pitchMaxHz{6000};
     int m_pitchStepHz{10};
+    void syncPitchSlider(int pitchHz);
     void commitCwPitch(int value);
     QSlider*     m_pitchSlider{nullptr};
     QLineEdit*   m_pitchEdit{nullptr};

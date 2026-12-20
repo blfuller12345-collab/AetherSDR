@@ -20,6 +20,9 @@ enum class TxAudioPathBlock { None, PcAudio, MicInput, NoInputDevice };
     const bool noSeamInput =
         caps.takesTxAudioOverSeam && pcAudioEnabled && txInputDeviceMissing;
     if (caps.hostModulates) {
+        if (caps.hasSelectableMicInputs && micSelection != u"PC") {
+            return TxAudioPathBlock::MicInput;
+        }
         return noSeamInput ? TxAudioPathBlock::NoInputDevice : TxAudioPathBlock::None;
     }
     if (caps.takesTxAudioOverSeam && !pcAudioEnabled) {
@@ -61,6 +64,20 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
         && (pcAudioEnabled || caps.hostModulates);
 }
 
+// Whether a mic selection now on PC should start TX capture. A Flex needs an
+// assigned TX stream. A host-modulated radio has none, and its capture starts
+// only from a capability publish, so the change back to PC starts it.
+[[nodiscard]] inline bool txCaptureStartOnMicSelection(
+    bool connected, const RadioCapabilities& caps, bool selectionChanged,
+    bool hasAnyTxStream)
+{
+    if (hasAnyTxStream) {
+        return true;
+    }
+    return connected && selectionChanged && caps.hostModulates
+        && caps.takesTxAudioOverSeam && caps.canTransmit;
+}
+
 // A radio this computer modulates and may key: the HL2 today. The two #7078
 // follow-ups below apply to it only; Flex and Icom keep their behaviour.
 [[nodiscard]] inline bool hostModulatedTransmit(const RadioCapabilities& caps)
@@ -96,6 +113,32 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
     return !mode.startsWith(u"CW", Qt::CaseInsensitive)
         && mode.compare(u"DIGU", Qt::CaseInsensitive) != 0
         && mode.compare(u"DIGL", Qt::CaseInsensitive) != 0;
+}
+
+// Whether the computer's microphone capture is what a voice key transmits.
+// A radio's own microphone, DAX TX and the radio's voice keyer are other sources.
+[[nodiscard]] inline bool computerMicFeedsTransmit(const RadioCapabilities& caps,
+                                                   QStringView micSelection, bool daxOn,
+                                                   bool pcAudioEnabled, bool voiceKeyerPlaying,
+                                                   bool radeActive = false)
+{
+    if (!caps.canTransmit || voiceKeyerPlaying) {
+        return false;
+    }
+    if (radeActive) {
+        return true;
+    }
+    if (daxOn) {
+        return false;
+    }
+    if (caps.hostModulates) {
+        // An HL2+ with its codec MIC selected transmits that input instead.
+        return !caps.hasSelectableMicInputs || micSelection == u"PC";
+    }
+    if (caps.takesTxAudioOverSeam) {
+        return pcAudioEnabled;
+    }
+    return caps.hasSelectableMicInputs && micSelection == u"PC";
 }
 
 // Once per stretch of NoInputDevice on a host-modulated radio: a voice key

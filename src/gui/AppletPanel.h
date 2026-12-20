@@ -44,6 +44,7 @@ class Kxpa100Applet;
 class Kpa1500Applet;
 class RfkitApplet;
 class LpMeterApplet;
+class Lp500MeterApplet;
 class TxApplet;
 class PhoneCwApplet;
 enum class MicMeterSessionState;
@@ -129,6 +130,7 @@ public:
     Kpa1500Applet* kpa1500Applet() { return m_kpa1500Applet; }
     RfkitApplet*  rfkitApplet()   { return m_rfkitApplet; }
     LpMeterApplet* lpMeterApplet() { return m_lpMeterApplet; }
+    Lp500MeterApplet* lp500MeterApplet() { return m_lp500MeterApplet; }
     TxApplet*       txApplet()       { return m_txApplet; }
     PhoneCwApplet*  phoneCwApplet()  { return m_phoneCwApplet; }
     PhoneApplet*    phoneApplet()    { return m_phoneApplet; }
@@ -232,6 +234,8 @@ public:
     // answering (the tile shows NO DATA), so only an absent transport hides it.
 
     void setLpMeterVisible(bool visible);
+    // Same, for the LP-500 / LP-700 USB connection.
+    void setLp500Visible(bool visible);
 
     // Show/hide the AG button and applet based on Antenna Genius presence.
     void setAgVisible(bool visible);
@@ -252,7 +256,7 @@ public:
     // disconnected session keeps both, which is what the operator saw before.
     void setProfilesVisible(bool visible);
     // Capability passthrough to the Phone/CW applet — same shape as above.
-    void setSelectableMicInputs(bool selectable);
+    void setSelectableMicInputs(bool selectable, const QStringList& inputs = {});
     void setMicLevelMeterState(MicMeterSessionState session, bool available);
     void setRadioFilterWidths(const QList<int>& widthsHz);
     void setRadioFilterControl(const RxFilterControl& control);
@@ -454,6 +458,7 @@ private:
     RfkitApplet* m_rfkitApplet{nullptr};
     QPushButton* m_rfkitBtn{nullptr};
     LpMeterApplet* m_lpMeterApplet{nullptr};
+    Lp500MeterApplet* m_lp500MeterApplet{nullptr};
     QPushButton* m_vkampBtn{nullptr};
     Kat500Applet* m_kat500Applet{nullptr};
     Kxpa100Applet* m_kxpa100Applet{nullptr};

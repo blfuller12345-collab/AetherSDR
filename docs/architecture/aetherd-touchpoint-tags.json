@@ -557,6 +557,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/Lp500Connection.h": {
+  "tag": "peripheral(lp500)",
+  "note": "USB HID client for the TelePost LP-500 / LP-700 station monitor, a standalone instrument with no FlexRadio awareness, same precedent as core/LpMeterConnection.h. Poll-only (the meter answers 0x30 polls), hidapi I/O on the shared ExtControllers thread behind an injectable port. Not radio-family wire; a peripheral accessory, NOT behind the IRadioBackend radio seam. See docs/architecture/lp-500-wattmeter-design.md.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/MacMicPermission.h": {
   "tag": "ui-support",
   "note": "macOS mic permission dialog at app startup; OS permission plumbing, no radio state \u2014 belongs in the client app",
@@ -827,6 +833,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/SerialOpenError.h": {
+  "tag": "ui-support",
+  "note": "Serial PTT/CW port failure classification and its operator wording (open failure vs. device lost while open, advice text); pure logic beside SerialPortController, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/SerialPortController.h": {
   "tag": "ui-support",
   "note": "USB-serial DTR/RTS PTT + CTS/DSR/DCD key/paddle input; local hardware I/O device, emits intent only",
@@ -855,6 +867,12 @@
   "tag": "universal",
   "note": "ONNX CNN voice/carrier classifier over spectrogram patches; radio-agnostic engine DSP/analysis feature",
   "split": "",
+  "confidence": "high"
+ },
+ "models/SmartLinkAccountModel.h": {
+  "tag": "mixed(flex)",
+  "note": "Engine-owned SmartLink account model: the UI consumes account and discovery snapshots and typed connection requests. Credential jobs, broker transport and certificate storage stay behind the model; SmartLink remains a Flex-specific service.",
+  "split": "Core: account state, discovered-radio snapshots and typed connection requests. Flex: SmartLink authentication, broker discovery and certificate pin management are implemented in the backend.",
   "confidence": "high"
  },
  "core/backends/flex/SmartLinkClient.h": {
@@ -1052,6 +1070,12 @@
  "core/tnc/AetherAx25LibmodemShim.h": {
   "tag": "universal",
   "note": "AX.25 modem shim bridging the client AFSK/libmodem demod to the TNC; radio-agnostic DSP glue.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/tnc/AnsiTerminalBuffer.h": {
+  "tag": "universal",
+  "note": "CP437/ANSI-BBS screen buffer for the packet terminal; radio-agnostic.",
   "split": "",
   "confidence": "high"
  },
@@ -1259,6 +1283,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/SwrSweepTarget.h": {
+  "tag": "universal",
+  "note": "AetherSweep checks the original radio session, TX slice and tuner identity and requires confirmed bypass and receive state through the shared models.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/TnfModel.h": {
   "tag": "universal",
   "note": "Tracking notch filter state (freq/width/depth/permanent, global enable) \u2014 generic DSP notch surface; kv parse is transport detail",
@@ -1394,6 +1424,12 @@
  "core/SettingsBootstrap.h": {
   "tag": "ui-support",
   "note": "Pre-QApplication settings access (RFC #4603) for the two consumers that need a value before the app object exists: the UiScale bootstrap and the RHI backend choice. Client startup plumbing.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/SettingsCli.h": {
+  "tag": "ui-support",
+  "note": "The `AetherSDR --config` command line (RFC #4603): reads, changes, deletes and exports the client settings store without the GUI. Client recovery plumbing.",
   "split": "",
   "confidence": "high"
  },
@@ -1649,6 +1685,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/Lp500Protocol.h": {
+  "tag": "peripheral(lp500)",
+  "note": "TelePost LP-500 / LP-700 USB HID report codec for a standalone external station monitor. Accessory peripheral, not radio-family wire. See docs/architecture/lp-500-wattmeter-design.md.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/RtlSdrDiscovery.h": {
   "tag": "vendor(rtl)",
   "note": "RTL-SDR USB device discovery that emits the shared RadioInfo shape. Family-specific discovery belongs below the RTL backend seam.",
@@ -1841,6 +1883,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/ReceiveDspActionPolicy.h": {
+  "tag": "universal",
+  "note": "Pure availability rule for receive-DSP control actions: capability snapshot plus the slice mode in canonical spelling. Radio-family-neutral, no QObject, no I/O, no wire commands.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/VoiceKeyerController.h": {
   "tag": "universal",
   "note": "Owns the client-side voice keyer and everything it needs to run (RFC #4214): the keyer, its transmit route, the on-air transmitter, the preview player and the persisted source choice. Resolves which keyer the panel drives - radio DVK or local - so the UI needs only the VoiceKeyer interface. This is where the radio enters; LocalVoiceKeyer itself stays free of RadioModel/AudioEngine so it unit-tests on its own. Engine feature state, no vendor wire.",
@@ -1874,6 +1922,12 @@
  "core/LinuxInstall.h": {
   "tag": "ui-support",
   "note": "App self-update on Linux: the install --install makes and the switch to a staged release after its self-test; pure client plumbing, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/BundledRuntime.h": {
+  "tag": "ui-support",
+  "note": "Process environment on Linux: keeps the C++ runtime AppRun put on LD_LIBRARY_PATH away from programs the app starts and gives it back to the tree's own binaries; pure client plumbing, no radio state.",
   "split": "",
   "confidence": "high"
  },
@@ -2019,6 +2073,42 @@
   "tag": "mixed(hl2)",
   "note": "One radio's TxProcessing feature document (RFC #7524): the voice stages wanted from a host modulator, all off by default, own-row-only load. The document shape is family-neutral; its ranges are WDSP TXA's, which only the HL2 runs today.",
   "split": "Core (universal): the per-radio document, its schema version and the own-row-only load/save. HL2 extension: the WDSP TXA ranges and the 48 kHz DSP rate that bound the EQ and CFC frequencies.",
+  "confidence": "medium"
+ },
+ "core/MicInputLevel.h": {
+  "tag": "universal",
+  "note": "Pure policy over a capture device's system input level: whether it can be read, raised and what to propose. No radio family in it.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/OsInputVolume.h": {
+  "tag": "universal",
+  "note": "Reads and raises the operating system input level of a capture device (macOS CoreAudio; other platforms report unsupported). Host audio, no radio family.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/QuietMicDetector.h": {
+  "tag": "universal",
+  "note": "Judges a captured microphone quiet per transmission from its peak; pure, no radio family.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/backends/TxAudioSource.h": {
+  "tag": "universal",
+  "note": "The origin tag of a transmit audio block (Microphone, ClientLeveled, EngineGenerated), carried across the radio seam; universal by definition, like IRadioBackend.h.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/TxCoordinator.h": {
+  "tag": "universal",
+  "note": "Engine transmit coordinator (keying owners, interlocks, time-out). w5blf-custom's FlexBeaconController reads it so the beacon keys through the normal transmit-owner path.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "core/backends/SliceLifecycleRequest.h": {
+  "tag": "universal",
+  "note": "Family-neutral slice create/close request vocabulary; w5blf-custom's FlexBeaconController uses it to open and close the beacon slice. No wire text.",
+  "split": "",
   "confidence": "medium"
  }
 }
