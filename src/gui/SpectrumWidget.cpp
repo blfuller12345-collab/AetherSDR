@@ -354,7 +354,7 @@ void assignDiversityPairDirections(const QVector<VfoPos>& vfos,
 
     // After the sort, position 0 is the DIV parent when the radio reports
     // diversity_parent, else the lower slice ID. diversityPairFlagDir locks
-    // it RIGHT to match SmartSDR and position 1 LEFT.
+    // it LEFT to match SmartSDR and position 1 RIGHT (#7640).
     dirMap[vfos[diversityIndices[0]].sliceId] =
         VfoWidget::diversityPairFlagDir(0);
     dirMap[vfos[diversityIndices[1]].sliceId] =
