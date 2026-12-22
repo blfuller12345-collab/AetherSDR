@@ -279,15 +279,16 @@ void AdaptiveFilterControls::loadPrefs(SliceModel* slice)
     slice->setAdaptiveResponse(o.value("response").toInt(1));  // default Normal
     slice->setAdaptiveSplatter(o.value("splatter").toInt(1));  // default Normal
     slice->setAdaptiveHetReject(o.value("hetReject").toBool(false));  // opt-in, off
-    // The adaptive filter starts DISABLED every session; only its config
-    // persists. Force-disable only on a slice's first load this session:
-    // loadPrefs also runs on every re-bind (e.g. pan migration rebuilds the host),
-    // which must not switch it off. The set is shared by both host controls (VFO
-    // flag + RX applet) (#3945).
+    // w5blf-custom: the adaptive filter comes back the way the operator left it
+    // on this slice letter (upstream always starts it DISABLED each session).
+    // Applied only on a slice's first load this session: loadPrefs also runs on
+    // every re-bind (e.g. pan migration rebuilds the host), which must not
+    // change it. A manual filter-preset click still hands back to OFF, and that
+    // OFF is saved too. The set is shared by both host controls (#3945).
     static QSet<int> s_sessionLoaded;
     if (!s_sessionLoaded.contains(slice->sliceId())) {
         s_sessionLoaded.insert(slice->sliceId());
-        slice->setAdaptiveFilterEnabled(false);
+        slice->setAdaptiveFilterEnabled(o.value("enabled").toBool(false));
     }
 }
 
