@@ -221,14 +221,12 @@ public:
 
     // Locked flag side for an attached diversity pair member, by
     // diversityPairOrderKey position: position 0 (the DIV parent, else the
-    // lower slice ID) locks LEFT and position 1 (the child) locks RIGHT, as
-    // SmartSDR draws them and as the radio's diversity audio runs (parent in
-    // the left ear, child in the right) (#7640).
+    // lower slice ID) locks RIGHT to match SmartSDR; position 1 locks LEFT.
     // Lock*, not Force*, so the pair keeps opposite sides at a pan edge
     // (#2663, #3880).
     static FlagDir diversityPairFlagDir(int orderIndex)
     {
-        return orderIndex == 0 ? LockLeft : LockRight;
+        return orderIndex == 0 ? LockRight : LockLeft;
     }
 
     // Side of an RTTY flag. RTTY puts a lone flag to the right of the

@@ -169,25 +169,26 @@ int main()
            VfoWidget::diversityPairOrderKey(false, false, 3)
                < VfoWidget::diversityPairOrderKey(false, false, 4));
 
-    expectDir("diversity order index 0 flag locks left",
-              VfoWidget::diversityPairFlagDir(0), VfoWidget::LockLeft);
-    expectDir("diversity order index 1 flag locks right",
-              VfoWidget::diversityPairFlagDir(1), VfoWidget::LockRight);
+    expectDir("diversity order index 0 flag locks right",
+              VfoWidget::diversityPairFlagDir(0), VfoWidget::LockRight);
+    expectDir("diversity order index 1 flag locks left",
+              VfoWidget::diversityPairFlagDir(1), VfoWidget::LockLeft);
 
     // Compose the ordering and the side map the way assignDiversityPairDirections
     // does. When the radio reports roles, a parent sorts ahead of a child even
     // when the child has the lower slice ID, so the parent (master, DIV-tagged)
-    // lands LEFT and the child RIGHT, as SmartSDR draws them (#7640).
+    // lands RIGHT and the child LEFT — the parent-goes-right guarantee the old
+    // inline literal left untested.
     {
         const int parentKey = VfoWidget::diversityPairOrderKey(true, false, 7);
         const int childKey = VfoWidget::diversityPairOrderKey(false, true, 2);
         const bool parentFirst = parentKey <= childKey;
-        report("diversity reported parent lands on the left",
+        report("diversity reported parent lands on the right",
                VfoWidget::diversityPairFlagDir(parentFirst ? 0 : 1)
-                   == VfoWidget::LockLeft);
-        report("diversity reported child lands on the right",
-               VfoWidget::diversityPairFlagDir(parentFirst ? 1 : 0)
                    == VfoWidget::LockRight);
+        report("diversity reported child lands on the left",
+               VfoWidget::diversityPairFlagDir(parentFirst ? 1 : 0)
+                   == VfoWidget::LockLeft);
     }
 
     // Metadata absent: the order key falls back to slice ID, so "index 0" is
@@ -211,10 +212,10 @@ int main()
             true, VfoWidget::diversityPairFlagDir(0));
         const VfoWidget::FlagDir child = VfoWidget::rttyFlagDir(
             true, VfoWidget::diversityPairFlagDir(1));
-        expectDir("RTTY keeps the diversity parent locked left",
-                  parent, VfoWidget::LockLeft);
-        expectDir("RTTY keeps the diversity child locked right",
-                  child, VfoWidget::LockRight);
+        expectDir("RTTY keeps the diversity parent locked right",
+                  parent, VfoWidget::LockRight);
+        expectDir("RTTY keeps the diversity child locked left",
+                  child, VfoWidget::LockLeft);
         report("RTTY diversity pair flags land on opposite sides",
                VfoWidget::placementForMarker(500, 3, 200, 80, 1000, parent, false).onLeft
                    != VfoWidget::placementForMarker(500, 3, 200, 80, 1000, child, false).onLeft);
@@ -227,28 +228,27 @@ int main()
     }
 
     // #7215: an RTTY flag anchors on the passband edge on its own side, so
-    // both flags of a diversity pair sit outside the passband: the right-locked
-    // flag starts past the high edge, the left-locked one ends before the low
-    // edge.
+    // both flags of a diversity pair sit outside the passband: the parent
+    // starts past the high edge, the child ends before the low edge.
     {
         const int lowEdgeX = 400;
         const int highEdgeX = 460;
-        const int rightX = VfoWidget::rttyFlagAnchorX(lowEdgeX, highEdgeX,
+        const int parentX = VfoWidget::rttyFlagAnchorX(lowEdgeX, highEdgeX,
                                                        VfoWidget::LockRight);
-        const int leftX = VfoWidget::rttyFlagAnchorX(lowEdgeX, highEdgeX,
+        const int childX = VfoWidget::rttyFlagAnchorX(lowEdgeX, highEdgeX,
                                                       VfoWidget::LockLeft);
         report("a right-side RTTY flag anchors 4 px past the high edge",
-               rightX == highEdgeX + 4);
+               parentX == highEdgeX + 4);
         report("a left-locked RTTY flag anchors 4 px before the low edge",
-               leftX == lowEdgeX - 4);
-        const auto rightRect = VfoWidget::placementForMarker(
-            rightX, 3, 200, 80, 1000, VfoWidget::LockRight, false).rect;
-        const auto leftRect = VfoWidget::placementForMarker(
-            leftX, 3, 200, 80, 1000, VfoWidget::LockLeft, false).rect;
+               childX == lowEdgeX - 4);
+        const auto parentRect = VfoWidget::placementForMarker(
+            parentX, 3, 200, 80, 1000, VfoWidget::LockRight, false).rect;
+        const auto childRect = VfoWidget::placementForMarker(
+            childX, 3, 200, 80, 1000, VfoWidget::LockLeft, false).rect;
         report("RTTY diversity flags do not overlap",
-               !rightRect.intersects(leftRect));
+               !parentRect.intersects(childRect));
         report("neither RTTY diversity flag covers the passband",
-               rightRect.left() > highEdgeX && leftRect.right() < lowEdgeX);
+               parentRect.left() > highEdgeX && childRect.right() < lowEdgeX);
         report("a lone right-side RTTY flag keeps its old anchor",
                VfoWidget::rttyFlagAnchorX(lowEdgeX, highEdgeX, VfoWidget::ForceRight)
                    == highEdgeX + 4);
