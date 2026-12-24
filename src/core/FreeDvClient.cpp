@@ -141,7 +141,7 @@ void FreeDvClient::onWsDisconnected()
     }
 
     // Auto-reconnect with exponential backoff
-    int delay = std::min(InitialReconnectDelayMs * (1 << m_reconnectAttempts),
+    int delay = std::min(InitialReconnectDelayMs * (1 << std::min(m_reconnectAttempts, 4)),
                          MaxReconnectDelayMs);
     qCDebug(lcDxCluster) << "FreeDvClient: disconnected, reconnecting in" << delay << "ms";
     emit rawLineReceived(QString("--- Disconnected, reconnecting in %1s ---").arg(delay / 1000));
