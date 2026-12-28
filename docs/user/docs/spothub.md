@@ -221,6 +221,7 @@ Controls how spots look on the panadapter. A row of toggle buttons sits at the t
 - **Override Background** — label background color, with an **Auto** contrast option
 - **Background Opacity** — 0–100 %
 - **Spot Lines** — vertical lines from each label down to the spectrum
+- **RAD2 Spots Only** — while a slice is in [RAD2](./rade-digital-voice.md), its panadapter shows only spots RAD2 can work: FreeDV Reporter stations on RADE V2, and others whose comment or mode says RADE. On by default. The Spot List still shows everything
 - **Total Spots** — how many spots are on the panadapter
 
 ### Kiwi DX overlay

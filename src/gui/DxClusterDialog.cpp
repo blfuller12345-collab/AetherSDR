@@ -3286,6 +3286,23 @@ void DxClusterDialog::buildDisplayTab(QTabWidget* tabs)
     });
     grid->addWidget(spotLinesBtn, row++, 1, Qt::AlignLeft);
 
+#ifdef AETHER_ENABLE_RADE_V2
+    // ── RAD2 Spots Only ─────────────────────────────────────────────────
+    const bool rad2Only = s.value("Rad2SpotsOnly", "True").toString() == "True";
+    grid->addWidget(new QLabel("RAD2 Spots Only:"), row, 0);
+    auto* rad2OnlyBtn = new QPushButton(rad2Only ? "Enabled" : "Disabled");
+    rad2OnlyBtn->setCheckable(true);
+    rad2OnlyBtn->setChecked(rad2Only);
+    rad2OnlyBtn->setFixedWidth(80);
+    rad2OnlyBtn->setAccessibleName("RAD2 Spots Only");
+    rad2OnlyBtn->setToolTip("While a slice is in RAD2, its panadapter shows only the stations RAD2 can work.\nThe others come back when it leaves RAD2.");
+    connect(rad2OnlyBtn, &QPushButton::toggled, this, [save, rad2OnlyBtn](bool on) {
+        rad2OnlyBtn->setText(on ? "Enabled" : "Disabled");
+        save("Rad2SpotsOnly", on ? "True" : "False");
+    });
+    grid->addWidget(rad2OnlyBtn, row++, 1, Qt::AlignLeft);
+#endif
+
     // ── Total Spots ─────────────────────────────────────────────────────
     grid->addWidget(new QLabel("Total Spots:"), row, 0);
     m_totalSpotsLabel = new QLabel("0");

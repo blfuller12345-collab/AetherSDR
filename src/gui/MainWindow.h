@@ -2594,6 +2594,12 @@ private:
     // Puts the slice in RAD2, for controls that mean "RADE" rather than name a
     // mode. False, changing nothing, when this radio does not offer RAD2.
     bool selectRad2(SliceModel* slice);
+    // The panadapter with the RAD2 slice hides the spots RAD2 can't work.
+    bool showsOnlyRad2Spots(const QString& panId) const;
+    void followRad2Diversity();
+    void endRad2Diversity();
+    int m_rad2MutedSliceId{-1};        // muted by us; ours to unmute
+    int m_rad2DiversityHandledId{-1};  // the partner already dealt with
     // Profiles → RAD2 Profiles; see MainWindow_Rad2Profiles.cpp.
     void wireRad2Profiles(QMenu* menu);
     void pollRad2Profiles();

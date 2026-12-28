@@ -5146,18 +5146,27 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
 
     // ── Spot markers ─────────────────────────────────────────────────────
     auto* spots = &m_radioModel.spotModel();
-    auto rebuildSpots = [this, swGuard]() {
+    auto rebuildSpots = [this, swGuard, appletGuard = QPointer<PanadapterApplet>(applet)]() {
         if (!swGuard) return;  // widget destroyed (layout change)
         auto* s = &m_radioModel.spotModel();
         const bool showMemories =
             AppSettings::instance().value("IsMemorySpotsEnabled", "False").toString() == "True";
         const QHash<int, int> duplicates = s->duplicateSpots();
+        const bool rad2Only = appletGuard && showsOnlyRad2Spots(appletGuard->panId());
         QVector<SpectrumWidget::SpotMarker> markers;
         for (const auto& spot : s->spots()) {
             if (spot.source == "Memory" && !showMemories)
                 continue;
-            if (duplicates.contains(spot.index)) {
+            if (rad2Only && !SpotModeResolver::isRadeSpot(spot.source, spot.mode, spot.comment)) {
                 continue;
+            }
+            if (const auto kept = duplicates.constFind(spot.index); kept != duplicates.cend()) {
+                // Unless the one kept in its place is hidden here.
+                const auto other = s->spots().constFind(*kept);
+                if (!rad2Only || other == s->spots().cend()
+                    || SpotModeResolver::isRadeSpot(other->source, other->mode, other->comment)) {
+                    continue;
+                }
             }
             qint64 tsMs = 0;
             if (spot.source != "Memory") {

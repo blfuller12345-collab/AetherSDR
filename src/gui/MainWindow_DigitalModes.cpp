@@ -531,6 +531,68 @@ void MainWindow::onRadeV2Engaged(int sliceId)
     if (m_audio && !m_audio->isTxStreaming()) {
         audioStartTx(m_radioModel.radioAddress(), 4991);
     }
+    m_radioModel.spotModel().refresh();  // see showsOnlyRad2Spots()
+    // Queued: it may move RAD2 to the other slice, and the codec is still starting.
+    QTimer::singleShot(0, this, &MainWindow::followRad2Diversity);
+}
+
+bool MainWindow::showsOnlyRad2Spots(const QString& panId) const
+{
+    if (!m_radeV2 || m_radeV2->sliceId() < 0
+        || AppSettings::instance().value("Rad2SpotsOnly", "True").toString() != "True") {
+        return false;
+    }
+    const SliceModel* slice = m_radioModel.slice(m_radeV2->sliceId());
+    return slice && slice->panId() == panId;
+}
+
+// One slice can be in RAD2, so of a diversity pair one antenna is decoded and the
+// other plays the undecoded signal over it. Mute that one until RAD2 ends. RAD2
+// goes to the slice that transmits: on the other, an over would go out as SSB.
+void MainWindow::followRad2Diversity()
+{
+    if (m_shuttingDown || !m_radeV2 || m_radeV2->sliceId() < 0
+        || m_radioModel.profileLoadHoldsRadioStateWrites()) {
+        return;
+    }
+    SliceModel* slice = m_radioModel.slice(m_radeV2->sliceId());
+    SliceModel* partner = nullptr;
+    const QList<SliceModel*> slices = m_radioModel.slices();
+    for (SliceModel* other : slices) {
+        if (isSameDiversityReceivePair(slice, other)) { partner = other; break; }
+    }
+    if (!partner || partner->sliceId() == m_rad2DiversityHandledId) { return; }
+    if (partner->isTxSlice() && !slice->isTxSlice()) {
+        if (m_radioModel.isRadioTransmitting() || partner->isLocked()) { return; }
+        qCInfo(lcRade) << "RAD2 moves to slice" << partner->sliceId()
+                       << "- it transmits for this diversity pair";
+        if (selectRad2(partner)) {
+            statusBar()->showMessage(
+                tr("RAD2 is on the transmit slice of the diversity pair."), 8000);
+        }
+        return;  // comes back here for the partner
+    }
+    // Once per RAD2 session: unmuting it by hand stands.
+    m_rad2DiversityHandledId = partner->sliceId();
+    if (partner->audioMute()) { return; }
+    qCInfo(lcRade) << "RAD2 muted diversity slice" << partner->sliceId();
+    partner->setAudioMute(true);
+    m_rad2MutedSliceId = partner->sliceId();
+}
+
+void MainWindow::endRad2Diversity()
+{
+    m_rad2DiversityHandledId = -1;
+    const int muted = std::exchange(m_rad2MutedSliceId, -1);
+    if (muted < 0 || !m_radioModel.isConnected()
+        || m_radioModel.profileLoadHoldsRadioStateWrites()) {
+        return;  // a profile being loaded sets the mutes itself
+    }
+    SliceModel* slice = m_radioModel.slice(muted);
+    if (slice && slice->audioMute()) {
+        qCInfo(lcRade) << "RAD2 ended; unmuting diversity slice" << muted;
+        slice->setAudioMute(false);
+    }
 }
 
 // RAD2 transmits the PC mic whatever mic the radio has selected, so a radio-side
@@ -564,6 +626,8 @@ void MainWindow::onRadeV2ReceivingData(bool receiving)
 void MainWindow::onRadeV2Disengaged(int sliceId)
 {
     onRadeV2ReceivingData(true);  // no longer ours to say
+    endRad2Diversity();
+    m_radioModel.spotModel().refresh();  // every spot again
     stopFreeDvReporting(sliceId);
 
     // Left alone, the widgets keep showing the last SNR and callsign, which reads

@@ -67,6 +67,10 @@ RAD2 usually needs a lower mic level than SSB, and often a different power. Save
 - If AetherSDR doesn't know yet which profiles you use on a band, it keeps the RAD2 ones and says so in the status bar. Pick yours once and they are remembered.
 - Changes you haven't saved to a profile are lost when another one is loaded, unless the radio's Auto-Save is on.
 
+### Use RAD2 with diversity
+
+RAD2 decodes one antenna of a diversity pair. Selecting it on either slice puts it on the pair's TX slice, so that you hear and transmit on the same one, and mutes the other slice, which would play the undecoded signal over the speech. The mute ends when you leave RAD2. You can unmute the slice by hand meanwhile.
+
 ### Read sync and SNR
 
 While a slice is in RAD2, its VFO flag shows:
