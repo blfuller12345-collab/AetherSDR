@@ -1128,20 +1128,24 @@ void MainWindow::buildMenuBar()
                          [this] { return new ProfileImportExportDialog(&m_radioModel, this); });
     });
     wireLastSessionRestore(m_profilesMenu);
+#ifdef AETHER_ENABLE_RADE_V2
+    wireRad2Profiles(m_profilesMenu);
+#endif
     m_profilesMenu->addSeparator();
+    const int fixedProfileActions = m_profilesMenu->actions().size();
 
     // Global profile list (populated on connect).  Rebuilt on every
     // globalProfilesChanged() — the radio emits that for both the list and the
     // active-selection ("current") status, so the checkmark tracks the radio's
     // authoritative selection live on all platforms.
-    connect(&m_radioModel, &RadioModel::globalProfilesChanged, this, [this] {
+    connect(&m_radioModel, &RadioModel::globalProfilesChanged, this, [this, fixedProfileActions] {
         // Delete the old profile actions (after the separator).  Deleting —
         // rather than removeAction() — frees them; removeAction() leaves each
         // QAction parented to the menu, so a session's worth of rebuilds would
         // otherwise accumulate detached actions.
         const auto actions = m_profilesMenu->actions();
-        // Skip Manager, Import/Export, Restore Last Session, separator.
-        for (int i = 4; i < actions.size(); ++i)
+        // Skip everything up to and including the separator.
+        for (int i = fixedProfileActions; i < actions.size(); ++i)
             delete actions[i];
 
         // Add the current global profiles.  The radio reports an empty active

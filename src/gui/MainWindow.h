@@ -30,6 +30,9 @@
 #include "core/RadioMessageTypes.h"   // MessageSeverity for onRadioMessage slot
 #include "core/RadioDiscovery.h"
 #include "core/AudioEngine.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/Rad2ProfileSwitcher.h"
+#endif
 #include "core/ReceivePresentationSync.h"
 #include "gui/BandRecallSelectionGuard.h"  // band-recall slice-selection window
 #include "gui/BandRecallTypedTune.h"       // typed tune held across a band recall
@@ -2591,6 +2594,11 @@ private:
     // Puts the slice in RAD2, for controls that mean "RADE" rather than name a
     // mode. False, changing nothing, when this radio does not offer RAD2.
     bool selectRad2(SliceModel* slice);
+    // Profiles → RAD2 Profiles; see MainWindow_Rad2Profiles.cpp.
+    void wireRad2Profiles(QMenu* menu);
+    void pollRad2Profiles();
+    void saveRad2Profiles();
+    Rad2ProfileSwitcher m_rad2Profiles;
 #endif
 
 #ifdef HAVE_RADE_V2

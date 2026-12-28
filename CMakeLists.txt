@@ -1567,6 +1567,7 @@ set(CORE_SOURCES
     src/core/DeepFilterFilter.cpp
     src/core/NnrFilter.cpp
     src/core/RADEV2Engine.cpp                # RADE V2 codec core (ENABLE_RADE_V2)
+    src/core/Rad2ProfileSwitcher.cpp
     src/core/RadeV2Controller.cpp            # RAD2 lifecycle + TX sequence (ENABLE_RADE_V2)
     src/core/AsyncLogWriter.cpp
     src/core/LogManager.cpp
@@ -1747,6 +1748,7 @@ set(GUI_SOURCES
     src/gui/MainWindow_DigitalModes.cpp
     src/gui/MainWindow_Spots.cpp
     src/gui/MainWindow_LastSession.cpp
+    src/gui/MainWindow_Rad2Profiles.cpp
     src/gui/MainWindow_NightBlank.cpp
     src/gui/MainWindow_Beacon.cpp
     src/gui/FlexBeaconController.cpp

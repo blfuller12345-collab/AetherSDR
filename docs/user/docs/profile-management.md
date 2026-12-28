@@ -47,6 +47,7 @@ CW settings, kept as named profiles on radios running SmartSDR v4.3.16 or later.
 - **Import/Export Profiles...**: back up or restore the radio's profile database as a SmartSDR `.ssdr_cfg` package
 - the list of global profiles: click one to load it; the check mark follows the radio's active global profile
 - **Restore Last Session on Startup**: on by default; see [Coming back to your last session](#coming-back-to-your-last-session)
+- **RAD2 Profiles**: the profiles to use in RAD2; see [Profiles for RAD2](./rade-digital-voice.md#profiles-for-rad2)
 
 ### Coming back to your last session
 

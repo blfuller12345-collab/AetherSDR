@@ -57,6 +57,16 @@ RAD2 transmits from the microphone selected in AetherSDR when the mic source is 
 
 When you unkey, the transmitter stays on for a fraction of a second while the end of your over goes out. That doesn't happen if you release a PTT connected to the radio itself, or if an interlock or time-out stops the transmission: transmit then ends at once, without the end-of-over signal.
 
+### Profiles for RAD2
+
+RAD2 usually needs a lower mic level than SSB, and often a different power. Save a transmit profile and a microphone profile named `RAD2` in the [Profile Manager](./profile-management.md), and AetherSDR loads them when the TX slice goes to RAD2. When it leaves RAD2, AetherSDR loads the profiles you last used on that band.
+
+- To use profiles with other names, choose them under **Profiles → RAD2 Profiles**. **Don't Change** leaves that kind of profile alone.
+- Profiles are never loaded while you transmit or tune. The change waits until you stop.
+- A profile you pick yourself while in RAD2 stays loaded when you leave it.
+- If AetherSDR doesn't know yet which profiles you use on a band, it keeps the RAD2 ones and says so in the status bar. Pick yours once and they are remembered.
+- Changes you haven't saved to a profile are lost when another one is loaded, unless the radio's Auto-Save is on.
+
 ### Read sync and SNR
 
 While a slice is in RAD2, its VFO flag shows:

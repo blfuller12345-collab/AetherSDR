@@ -6967,6 +6967,15 @@ target_include_directories(spot_mode_resolver_test PRIVATE src)
 target_link_libraries(spot_mode_resolver_test PRIVATE Qt6::Core)
 add_test(NAME spot_mode_resolver_test COMMAND spot_mode_resolver_test)
 
+# When the radio's transmit and mic profiles change with RAD2, and back.
+add_executable(rad2_profile_switcher_test
+    tests/rad2_profile_switcher_test.cpp
+    src/core/Rad2ProfileSwitcher.cpp
+)
+target_include_directories(rad2_profile_switcher_test PRIVATE src)
+target_link_libraries(rad2_profile_switcher_test PRIVATE Qt6::Core)
+add_test(NAME rad2_profile_switcher_test COMMAND rad2_profile_switcher_test)
+
 # SpotHub's newest-spot-follows-the-viewport decision (#4889), header-only
 # and dependency-free by design so it's testable without DxClusterDialog's
 # full client/model dependency graph.
