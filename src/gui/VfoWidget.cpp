@@ -3063,22 +3063,28 @@ void VfoWidget::buildTabContent()
             }
         });
 
-        // Top row: dropdown + 3 configurable quick-mode buttons
+        // Top row: dropdown + 4 configurable quick-mode buttons
         // Right-click any button to reassign its mode.
         // SSB toggles USB↔LSB; DIG toggles DIGU↔DIGL.
         auto& settings = AppSettings::instance();
         m_quickModeAssign[0] = quickModeAssignment(settings.value("ModeButton0", "USB").toString());
         m_quickModeAssign[1] = quickModeAssignment(settings.value("ModeButton1", "CW").toString());
         m_quickModeAssign[2] = quickModeAssignment(settings.value("ModeButton2", "AM").toString());
+#ifdef AETHER_ENABLE_RADE_V2
+        m_quickModeAssign[3] = quickModeAssignment(settings.value("ModeButton3", "RADE").toString());
+#else
+        m_quickModeAssign[3] = quickModeAssignment(settings.value("ModeButton3", "SSB").toString());
+#endif
 
         auto* modeRow = new QHBoxLayout;
         modeRow->setSpacing(2);
         modeRow->addWidget(m_modeCombo, 1);
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < kQuickModeCount; ++i) {
             auto* btn = new QPushButton(m_quickModeAssign[i]);
             btn->setCheckable(true);
             btn->setFixedHeight(26);
-            btn->setStyleSheet(kModeBtn);
+            // Narrower padding, so that four fit beside the dropdown.
+            btn->setStyleSheet(kModeBtn + QStringLiteral("QPushButton { padding: 3px 1px; }"));
             m_quickModeBtns[i] = btn;
 
             connect(btn, &QPushButton::clicked, this, [this, i](bool checked) {
@@ -6889,7 +6895,7 @@ void VfoWidget::updateQuickModeButtons()
 {
     const QString cur = m_slice ? m_slice->mode() : QString();
 
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < kQuickModeCount; ++i) {
         if (!m_quickModeBtns[i]) continue;
         const QString& assign = m_quickModeAssign[i];
 

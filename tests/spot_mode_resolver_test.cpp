@@ -69,6 +69,20 @@ void testSpotToRadioMap()
                 mapSpotModeToRadioMode("BLARGH", 14.0), QString());
 }
 
+void testIsRadeSpot()
+{
+    using SpotModeResolver::isRadeSpot;
+    report("FreeDV Reporter spot is RADE", isRadeSpot("FreeDV", "", "700D EM12"));
+    report("cluster comment: RADE", isRadeSpot("Cluster", "", "RADE nice audio"));
+    report("cluster comment: RADE inside, any case", isRadeSpot("Cluster", "", "cq (rade) 59"));
+    report("cluster comment: FreeDV", isRadeSpot("Cluster", "", "calling on FreeDV, up 5"));
+    report("explicit mode RADEV2", isRadeSpot("N1MM", "RADEV2", ""));
+    report("explicit other mode wins", !isRadeSpot("N1MM", "CW", "RADE earlier"));
+    report("comment naming SSB wins", !isRadeSpot("Cluster", "", "SSB not RADE"));
+    report("TRADE is not RADE", !isRadeSpot("Cluster", "", "trade winds"));
+    report("plain comment", !isRadeSpot("Cluster", "", "nice signal"));
+}
+
 void testResolveSpotRadioMode()
 {
     using SpotModeResolver::resolveSpotRadioMode;
@@ -100,6 +114,7 @@ int main(int argc, char** argv)
     testExtractFromComment();
     testInferFromBand();
     testSpotToRadioMap();
+    testIsRadeSpot();
     testResolveSpotRadioMode();
 
     return g_failed == 0 ? 0 : 1;

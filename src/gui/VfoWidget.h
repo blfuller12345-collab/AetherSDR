@@ -878,8 +878,9 @@ private:
     ScrollableLabel* m_shiftLabel{nullptr};
     // Mode tab
     QComboBox* m_modeCombo{nullptr};
-    QPushButton* m_quickModeBtns[3]{};
-    QString      m_quickModeAssign[3];  // e.g. "USB", "CW", "SSB", "DIG"
+    static constexpr int kQuickModeCount = 4;
+    QPushButton* m_quickModeBtns[kQuickModeCount]{};
+    QString      m_quickModeAssign[kQuickModeCount];  // e.g. "USB", "CW", "SSB", "DIG"
     void updateQuickModeButtons();
     QGridLayout* m_filterGrid{nullptr};
     QVector<QPushButton*> m_filterBtns;

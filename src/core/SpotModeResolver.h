@@ -16,4 +16,10 @@ QString resolveSpotRadioMode(const QString& explicitMode,
                              const QString& comment,
                              double rxFreqMhz);
 
+// Whether a spot is a RADE digital voice station: any FreeDV Reporter spot, or
+// one whose mode, or failing that comment, has the word RADE, RADEV2, RAD2 or
+// FreeDV. A spot that names another mode is not.
+bool isRadeSpot(const QString& source, const QString& explicitMode,
+                const QString& comment);
+
 } // namespace AetherSDR::SpotModeResolver

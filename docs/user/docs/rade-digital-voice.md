@@ -43,8 +43,8 @@ Only one program at a time can provide RAD2 on a radio, and the first one connec
 You can also turn RAD2 on:
 
 - from **Tools → FreeDV Reporter...**, by double-clicking a station. AetherSDR tunes to it and selects RAD2;
-- by clicking a FreeDV spot on the panadapter;
-- with a quick mode button on the [VFO flag](./vfo-widget.md). Right-click the button while the radio offers RAD2 to assign it. A button already set to **RADE** selects RAD2;
+- by clicking a FreeDV spot on the panadapter, or double-clicking it in the SpotHub list. A spot from another source works too if its comment says RADE or FreeDV and names no other mode;
+- with a quick mode button on the [VFO flag](./vfo-widget.md). The fourth one is **RAD2** unless you change it. Right-click the button while the radio offers RAD2 to assign it. A button already set to **RADE** selects RAD2;
 - with a MIDI controller or [Ulanzi Dial](./ulanzi-dial.md) button mapped to **RADE Modem**. See [MIDI Controller Mapping](./midi-controller-mapping.md).
 
 The first two select RAD2 only while **Auto** is on in **SpotHub → Display**. With it off, they only tune.

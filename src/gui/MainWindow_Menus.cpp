@@ -826,14 +826,28 @@ void MainWindow::buildMenuBar()
             }
         });
         connect(dlg, &DxClusterDialog::tuneRequested,
-                this, [this](double freqMhz, const QString& spotMode, const QString& comment) {
+                this, [this](double freqMhz, const QString& spotMode, const QString& comment,
+                             const QString& source) {
             auto* sl = activeSlice();
             if (!sl) return;
-            applyTuneRequest(sl, freqMhz, TuneIntent::AbsoluteJump, "dx-cluster");
+            const bool tuneBlocked = tuneBlockedByGuards(sl);
+            if (!tuneBlocked) {
+                applyTuneRequest(sl, freqMhz, TuneIntent::AbsoluteJump, "dx-cluster");
+            }
             // #2298: also auto-switch mode (e.g. SSB→CW) the same way panadapter
             // spot clicks already do, gated by SpotAutoSwitchMode.
             if (AppSettings::instance().value("SpotAutoSwitchMode", "True").toString() != "True")
                 return;
+#ifdef AETHER_ENABLE_RADE_V2
+            // As a click on the same spot in the panadapter does, but not on a
+            // frequency the slice never moved to.
+            if (!tuneBlocked && SpotModeResolver::isRadeSpot(source, spotMode, comment)
+                && selectRad2(sl)) {
+                return;
+            }
+#else
+            Q_UNUSED(source)
+#endif
             const QString radioMode = SpotModeResolver::resolveSpotRadioMode(
                 spotMode, comment, freqMhz);
             if (!radioMode.isEmpty() && radioMode != sl->mode())

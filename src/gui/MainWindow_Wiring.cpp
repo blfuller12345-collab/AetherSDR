@@ -6152,11 +6152,12 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
             return;
         if (!s) return;
 
-        // FreeDV spots imply RADE: select RAD2 rather than landing on a plain
+        // FreeDV spots, and others that say RADE, select RAD2 rather than a plain
         // digital mode. Where RAD2 is not offered, fall through to the regular
         // mode-set. (#1846)
 #ifdef AETHER_ENABLE_RADE_V2
-        if (it->source == "FreeDV" && selectRad2(s)) {
+        if (SpotModeResolver::isRadeSpot(it->source, it->mode, it->comment)
+            && selectRad2(s)) {
             return;
         }
 #endif

@@ -2877,7 +2877,7 @@ void DxClusterDialog::buildSpotListTab(QTabWidget* tabs)
         if (!spot || spot->freqMhz <= 0.0) return;
         emit tuneRequested(spot->freqMhz,
                            SpotTableModel::extractMode(spot->comment),
-                           spot->comment);
+                           spot->comment, spot->source);
     });
 
     layout->addWidget(m_spotTable, 1);

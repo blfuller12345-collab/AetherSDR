@@ -134,7 +134,8 @@ signals:
     void freedvMessageChanged(const QString& message);
 #endif
     void wsjtxSpotFiltered(const DxSpot& spot);  // WSJT-X spot after filter+color
-    void tuneRequested(double freqMhz, const QString& spotMode, const QString& comment);
+    void tuneRequested(double freqMhz, const QString& spotMode, const QString& comment,
+                       const QString& source);
     void settingsChanged();
     void spotsClearedAll();
     // Display tab → MainWindow: mirror state of the View-menu Signal History

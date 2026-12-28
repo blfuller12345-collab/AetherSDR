@@ -1,6 +1,7 @@
 #include "core/SpotModeResolver.h"
 
 #include <QMap>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
 
@@ -89,6 +90,32 @@ QString resolveSpotRadioMode(const QString& explicitMode,
     if (spotMode.isEmpty())
         return {};
     return mapSpotModeToRadioMode(spotMode, rxFreqMhz);
+}
+
+bool isRadeSpot(const QString& source, const QString& explicitMode,
+                const QString& comment)
+{
+    if (source == QLatin1String("FreeDV")) {
+        return true;
+    }
+    static const QSet<QString> kRadeWords = {
+        "RADE", "RADEV2", "RADE2", "RAD2", "FREEDV"
+    };
+    const QString mode = explicitMode.toUpper().trimmed();
+    if (!mode.isEmpty()) {
+        return kRadeWords.contains(mode);
+    }
+    if (!extractSpotModeFromComment(comment).isEmpty()) {
+        return false;
+    }
+    static const QRegularExpression kNotWord(QStringLiteral("[^A-Z0-9]+"));
+    const QStringList words = comment.toUpper().split(kNotWord, Qt::SkipEmptyParts);
+    for (const QString& word : words) {
+        if (kRadeWords.contains(word)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace AetherSDR::SpotModeResolver
