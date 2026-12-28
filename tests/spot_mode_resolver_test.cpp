@@ -72,7 +72,11 @@ void testSpotToRadioMap()
 void testIsRadeSpot()
 {
     using SpotModeResolver::isRadeSpot;
-    report("FreeDV Reporter spot is RADE", isRadeSpot("FreeDV", "", "700D EM12"));
+    report("FreeDV Reporter spot is RADE", isRadeSpot("FreeDV", "", "RADEV2 EM12"));
+    report("FreeDV spot with no mode", isRadeSpot("FreeDV", "", "FreeDV EM12"));
+    report("RADE V1 cannot be decoded", !isRadeSpot("FreeDV", "", "RADEV1 JO53ek"));
+    report("RADE V1 from a cluster", !isRadeSpot("Cluster", "", "FreeDV RADEV1"));
+    report("older FreeDV mode", !isRadeSpot("FreeDV", "", "700D EM12"));
     report("cluster comment: RADE", isRadeSpot("Cluster", "", "RADE nice audio"));
     report("cluster comment: RADE inside, any case", isRadeSpot("Cluster", "", "cq (rade) 59"));
     report("cluster comment: FreeDV", isRadeSpot("Cluster", "", "calling on FreeDV, up 5"));

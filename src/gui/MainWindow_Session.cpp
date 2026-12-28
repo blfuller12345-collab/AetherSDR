@@ -2089,7 +2089,7 @@ void MainWindow::wireRadioModel()
             this, [this](int level) {
         if (hostModulatesTxAudio())
             return;
-        if (m_radioModel.transmitModel().micSelection() == "PC" || m_audio->isRadeMode()) {
+        if (m_radioModel.transmitModel().micSelection() == "PC") {
             m_audio->setPcMicGain(level);
             auto& s = AppSettings::instance();
             s.setValue("PcMicGain", level);

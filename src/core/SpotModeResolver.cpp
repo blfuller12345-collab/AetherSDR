@@ -95,8 +95,17 @@ QString resolveSpotRadioMode(const QString& explicitMode,
 bool isRadeSpot(const QString& source, const QString& explicitMode,
                 const QString& comment)
 {
+    static const QRegularExpression kNotWord(QStringLiteral("[^A-Z0-9]+"));
+    const QStringList words = comment.toUpper().split(kNotWord, Qt::SkipEmptyParts);
+    if (words.contains(QLatin1String("RADEV1"))) {
+        return false;  // RADE V2 cannot decode it
+    }
     if (source == QLatin1String("FreeDV")) {
-        return true;
+        // The Reporter puts the mode first; these are FreeDV's older ones.
+        static const QSet<QString> kOlderModes = {
+            "700C", "700D", "700E", "800XA", "1600", "2020", "2020B", "2020C"
+        };
+        return words.isEmpty() || !kOlderModes.contains(words.first());
     }
     static const QSet<QString> kRadeWords = {
         "RADE", "RADEV2", "RADE2", "RAD2", "FREEDV"
@@ -108,8 +117,6 @@ bool isRadeSpot(const QString& source, const QString& explicitMode,
     if (!extractSpotModeFromComment(comment).isEmpty()) {
         return false;
     }
-    static const QRegularExpression kNotWord(QStringLiteral("[^A-Z0-9]+"));
-    const QStringList words = comment.toUpper().split(kNotWord, Qt::SkipEmptyParts);
     for (const QString& word : words) {
         if (kRadeWords.contains(word)) {
             return true;

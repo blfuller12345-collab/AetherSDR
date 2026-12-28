@@ -304,7 +304,9 @@ void MainWindow::wireMicInputLevel()
 bool MainWindow::computerMicVoiceKeyed() const
 {
     const TransmitModel& tx = m_radioModel.transmitModel();
-    const bool rade = m_audio && m_audio->isRadeMode();
+    // RAD2 uses the computer's microphone only while the mic source is PC.
+    const bool rade = m_audio && m_audio->isRadeMode()
+        && tx.micSelection() == QLatin1String("PC");
     const SliceModel* txSlice = m_radioModel.txSlice();
     const QString txMode = txSlice ? txSlice->mode() : tx.txSliceMode();
     const bool voiceKeyerPlaying = m_voiceKeyer && m_voiceKeyer->bound()
@@ -585,9 +587,8 @@ void MainWindow::wireDspApplets()
             // The Level gauge shows what the S-meter's Level face shows
             // (MeterModel::transmitLevelFaceValue): MICPEAK where the radio
             // publishes no MIC meter (HL2).
-            // RADE sends the PC mic, metered below, whatever the selection.
-            if (m_radioModel.transmitModel().micSelection() != "PC"
-                && !(m_audio && m_audio->isRadeMode()))
+            // RAD2 follows the selection too: it sends the mic the source names.
+            if (m_radioModel.transmitModel().micSelection() != "PC")
                 m_appletPanel->phoneCwApplet()->updateMeters(
                     m_radioModel.meterModel().transmitLevelFaceValue(micLevel, micPeak),
                     compLevel, micPeak, 0.0f);
@@ -717,7 +718,7 @@ void MainWindow::wireDspApplets()
         auto heldPeak  = std::make_shared<float>(-150.0f);
         connect(m_audio, &AudioEngine::pcMicLevelChanged,
                 this, [this, heldLevel, heldPeak](float peakDb, float avgDb) {
-            if (m_radioModel.transmitModel().micSelection() != "PC" && !m_audio->isRadeMode()) return;
+            if (m_radioModel.transmitModel().micSelection() != "PC") return;
             constexpr float kDecayPerUpdate = 1.0f;  // ~20 dB/sec at 20 updates/sec
             // Level: fast attack, slow decay
             if (avgDb > *heldLevel)
