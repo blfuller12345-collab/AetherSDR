@@ -3592,6 +3592,7 @@ add_executable(mqtt_applet_lazy_keychain_test
     tests/mqtt_applet_lazy_keychain_test.cpp
     tests/fakes/qt6keychain/keychain.h
     src/gui/MqttApplet.cpp
+    src/core/MqttDisplayPayload.cpp
     src/gui/MqttSettingsDialog.cpp
     src/core/MqttSettings.cpp
     src/core/MqttAntennaAlias.cpp

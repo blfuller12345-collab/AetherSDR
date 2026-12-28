@@ -134,7 +134,7 @@ jobs:
         id: build
         run: |
           rc=0
-          cmake --build build -j"$(nproc)" || rc=$?
+          cmake --build build -j"$(nproc)" -- -k 0 || rc=$?
           df -h /__w
           exit "$rc"
 
