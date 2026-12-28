@@ -1010,7 +1010,7 @@ void AntennaGeniusModel::processResponse(int seq, int code, const QString& body)
             (portId == 1 ? m_seqPortA : m_seqPortB) = -1;   // see m_seqAntennaList above
             if (!lines.isEmpty() && hasCompletePortStatus(lines.first(), portId)) {
                 auto ps = parsePortStatus(lines.first());
-                if (seq == m_seqPortA) {
+                if (portId == 1) {   // not seq: it was forgotten just above
                     if (!m_initialPortAReady) {
                         m_portA = ps;
                         m_prevBandA = ps.band;

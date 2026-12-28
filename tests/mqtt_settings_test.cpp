@@ -1,5 +1,6 @@
 #include "core/MqttSettings.h"
 
+#include <QSet>
 #include <iostream>
 
 using namespace AetherSDR;
@@ -63,7 +64,12 @@ int main()
             QStringLiteral("aethersdr/antenna/name/+"),
             QStringLiteral("station/log"),
         });
-        ok &= expect(subscriptions.size() == 3,
+        // station/log is the only topic here that is not an internal one, and
+        // both repeats must collapse. Counted from the list, so adding an
+        // internal topic does not break it.
+        ok &= expect(subscriptions.size() == internal.size() + 1
+                         && QSet<QString>(subscriptions.cbegin(), subscriptions.cend()).size()
+                                == subscriptions.size(),
                      "subscription list deduplicates user and internal topics");
         ok &= expect(subscriptions.value(0) == QStringLiteral("station/log"),
                      "subscription list keeps user topic order");
