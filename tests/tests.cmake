@@ -146,6 +146,13 @@ aether_add_test_desktop_object(aether_test_radio_setup_dialog src/gui/RadioSetup
 aether_add_test_desktop_object(aether_test_radio_setup_dialog_peripherals src/gui/RadioSetupDialog_Peripherals.cpp)
 aether_add_test_desktop_object(aether_test_control_availability_registry src/gui/ControlAvailabilityRegistry.cpp)
 aether_add_test_desktop_object(aether_test_vfo_widget src/gui/VfoWidget.cpp)
+# VfoWidget's diversity and ESC helpers in this build; every test that takes the
+# flag needs them.
+target_sources(aether_test_vfo_widget PRIVATE
+    src/gui/EscAutoSweep.cpp
+    src/gui/EscHeadingMemory.cpp
+    src/gui/RotorHeadingFeed.cpp
+    src/gui/DiversitySetupMemory.cpp)
 aether_add_test_desktop_object(aether_test_dsp_advanced_controls src/gui/DspAdvancedControls.cpp)
 aether_add_test_desktop_object(aether_test_rx_applet src/gui/RxApplet.cpp)
 aether_add_test_desktop_object(aether_test_ntp_sources_page src/gui/NtpSourcesPage.cpp)
