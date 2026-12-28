@@ -50,7 +50,7 @@
 #include "core/CwDecoder.h"
 #include "models/CwRxModel.h"
 #include "core/CwCallsignSpotter.h"
-#include "core/RttyDecoder.h"
+#include "models/RttyRxModel.h"
 #include "models/DecoderAudioModel.h"
 #include "models/TuningIndicatorModel.h"
 #include "core/QsoRecorder.h"
@@ -142,6 +142,10 @@ class QSystemTrayIcon;
 
 class QStackedWidget;
 
+namespace AetherSDR::WindowChrome {
+enum class NativeRectSource;
+}
+
 namespace AetherSDR {
 
 enum class RadioSliceSelectionSource;
@@ -187,6 +191,7 @@ class WhatsNewDialog;
 class Nr2WisdomDialog;
 class ProfileManagerDialog;
 class RadioHealthDialog;
+class RadioMessagePresenter;
 class HelpDialog;
 class SupportDialog;
 class SettingsBrowserDialog;
@@ -240,8 +245,11 @@ class CwxPanel;
 class DvkPanel;
 class MicInputLevelController;
 class VoiceKeyerController;
-#ifdef HAVE_RADE
-class RADEEngine;
+#ifdef HAVE_RADE_V2
+class RadeApplet;
+#endif
+#ifdef AETHER_ENABLE_RADE_V2
+class RadeV2Controller;
 #endif
 #if defined(Q_OS_MACOS)
 class VirtualAudioBridge;
@@ -402,10 +410,13 @@ protected:
     // client area (#6303).
     QRect nativeClientRect() const;
     void setNativeClientRect(const QRect& client);
+    QRect nativeNormalRect() const;
+    void setNativeNormalRect(const QRect& normal);
     // Per window role ("main", "fullMode", "minimalMode") through the
-    // WindowChrome::kNativeGeometryKey document; only in the normal state
-    // under the expanded client area, the only place Qt's margins are wrong.
-    bool nativeClientRectRestorable() const;
+    // WindowChrome::kNativeGeometryKey document; only under the expanded
+    // client area, the only place Qt's margins are wrong. A maximized window
+    // uses its normal rect.
+    WindowChrome::NativeRectSource nativeRectSource() const;
     void saveNativeClientRect(const QString& role);
     void restoreNativeClientRect(const QString& role);
     // Windows 11: colour the DWM window border to color.background.app.
@@ -516,6 +527,9 @@ private:
     void audioStopRx();
     void audioStartTx(const QHostAddress& addr, quint16 port);
     void audioStopTx();
+    bool radeV2NeedsMicCapture() const;
+    void followRadeV2Mode(const SliceModel* slice);
+    void showRadeV2OnVfo(VfoWidget* vfo);
     void updatePcAudioTooltip();
     void setupAudioDeviceChangeMonitor();
     void scheduleAudioDeviceChangeCheck();
@@ -532,6 +546,9 @@ private:
                                       const QAudioDevice& outputDevice,
                                       bool reinitializePcInput);
     SliceModel* activeSlice() const;
+    SliceModel* controlSlice() const;
+    PanadapterModel* controlPanadapter() const;
+    bool splitBadgeShown() const;
 
     // Push the connected backend's reported tuning range into one overlay
     // menu's band panel, so bands the radio cannot reach are disabled rather
@@ -609,6 +626,7 @@ private:
     // Monotonic milliseconds for m_bandRecallTypedTune; not a wall clock.
     qint64 typedTuneNowMs();
     void reportTypedTuneLost(const BandRecallTypedTune::Tune& tune, const char* why);
+    bool sendMemoryRecall(int memoryIndex, int sliceId, double memoryFreqMhz);
     // Shared band selection for overlay band buttons and band_* shortcut/MIDI
     // actions (#4543). Flex: sends a band-stack recall (display pan set <panId>
     // band=<key>) and the radio restores freq/mode/filters/antenna; freqMhz/mode
@@ -1072,10 +1090,15 @@ private:
     void refreshRttyInputStatus();
     void onRttyDecoderMarkChosen(int hz);
     void onRttyDecoderShiftChosen(int hz);
+    void selectRttyRxBackend(const QString& backend);
+    void onRttyOptionsChanged(const QString& backend, const QVariantMap& options);
+    void refreshRttyRxStatus();
+    void rttyRxModelAction();
     // The RTTY pane's ✕: persist "operator does not want this window" and
     // re-run the refresh, which stops the decoder (#5353).
     void onRttyPanelCloseRequested();
     SpectrumWidget* spectrumForSlice(SliceModel* s) const;
+    SpectrumWidget* spectrumForPanIdOrTxSlice(const QString& panId) const;
     void wireVfoWidget(VfoWidget* w, SliceModel* s);
     void wireVfoTelemetry(VfoWidget* vfo, SliceModel* s);
     // Push the active RX slice's filter passband (converted from
@@ -1479,6 +1502,7 @@ private:
     DxccColorProvider m_dxccProvider;
     AudioEngine*      m_audio{nullptr};
     AetherDspModePolicy m_aetherDspModePolicy;
+    bool m_nr2DisabledForCompression{false};
     QThread*          m_audioThread{nullptr};
     QMediaDevices*    m_audioDeviceMonitor{nullptr};
     QTimer            m_audioDeviceChangeTimer;
@@ -1511,6 +1535,7 @@ private:
     // Only one radio session can own a live notice. Per-family suppression is
     // separate and lives under the Icom/HL2 keys in ExperimentalRadioSupport.
     QPointer<QMessageBox> m_experimentalRadioNotice;
+    RadioMessagePresenter* m_radioMessagePresenter{nullptr};
     QString m_experimentalRadioSupportIdentityKey;
     quint64 m_experimentalRadioSupportGeneration{0};
     // Show a non-blocking recorder notice, deduped on `key`. Non-blocking is
@@ -1577,7 +1602,7 @@ private:
     float             m_cwLastSpeedWpm{0.0f};
     CwDecoder         m_cwDecoderTx;
     CwCallsignSpotter m_cwCallsignSpotter;
-    RttyDecoder       m_rttyDecoder;
+    RttyRxModel       m_rttyDecoder;
     std::unique_ptr<DecoderAudioModel> m_rttyAudio;
     DxClusterClient*   m_dxCluster{nullptr};
     DxClusterClient*   m_rbnClient{nullptr};
@@ -1867,7 +1892,9 @@ private:
     // paramActionTrace signal (worker thread cannot call them directly). (#502)
     QHash<QString, std::function<void(float)>> m_midiSetters;
     QHash<QString, std::function<float()>>     m_midiGetters;
+    QSet<QString>                              m_midiToggleIds;
 #endif
+    std::optional<QPointer<SliceModel>>        m_midiToggleSlice;
 
     // GUI — left sidebar
     AntennaAnalyzerModel* m_antennaAnalyzer{nullptr};
@@ -2323,6 +2350,9 @@ private:
                                                SpectrumWidget* sw) const;
     void retryProfileLoadPanDimensions(const QString& panId, SpectrumWidget* sw);
     void scheduleProfileLoadRecovery(const QString& profileType, const QString& profileName);
+    void recoverUnconfirmedProfileLoad(const QString& profileType, const QString& profileName,
+                                       bool sameSession);
+    void finishProfileLoadRecovery();
     void runProfileLoadRecoveryPass(const QString& profileType, const QString& profileName,
                                     bool rearmDaxIq, bool resetDaxRxStreams);
     void requestPanDimensionsForRadio(const QString& panId,
@@ -2348,6 +2378,7 @@ private:
     // so they push every change into the engine identically.
     void wireAetherDspWidget(class AetherDspWidget* widget);
     void updateAetherDspModePolicy();
+    void persistAetherDspSelection();
     QString activeAetherDspMethod() const;
     void setAetherDspMethodEnabled(const QString& method, bool enabled);
     class ClientCompEditor* m_clientCompEditor{nullptr}; // lazy — created on first Edit… click
@@ -2537,31 +2568,34 @@ private:
     void setupAetherClock();
 
     TxCoordinator::Producer m_microphoneTxProducer;
-#ifdef HAVE_RADE
-    RADEEngine* m_radeEngine{nullptr};
-    QThread*    m_radeThread{nullptr};
-    int  m_radeSliceId{-1};
-    bool m_radePrevMute{false};
-    int m_radeDaxChannel{0};  // DAX channel RADE holds via PanadapterStream (#3305)
-    QMetaObject::Connection m_radeDaxReconcileConn;  // RADE slice dax= change → move the Rade hold
-    QMetaObject::Connection m_freedvMoxConn;
-    QMetaObject::Connection m_radeMoxFallbackConn;
-    QMetaObject::Connection m_radePttIntentConn;
-    QString m_lastRadeRxCallsign;
-    bool m_radeEooPending{false};
-    TransmitModel::PttRelease m_radePttRelease;
-    quint64 m_radeEooRequestId{0};
-    std::shared_ptr<std::atomic<bool>> m_radeFallbackReleaseFence;
-    bool m_radeTxActive{false};
-    // RADE's hold on the radio's `transmit dax` flag where nothing else
-    // drives it from the slice mode (Windows, Linux without PipeWire).
-    void syncRadeTransmitDax(bool radeOwnsTx);
-    void activateRADE(int sliceId);
-    void deactivateRADE();
-    void onRadeSliceModeChanged(const QString& mode);
+
+#ifdef AETHER_ENABLE_RADE_V2
+    // FreeDV Reporter station reporting for the RAD2 slice. One slice reports
+    // at a time; stop is a no-op for any other.
     void startFreeDvReporting(int sliceId);
     void stopFreeDvReporting(int sliceId);
-    // FreeDV Docker waveform sync/SNR display state
+    int m_freedvReportSliceId{-1};
+    QVector<QMetaObject::Connection> m_freedvReportConns;
+
+    // RADE V2 (docs/architecture/rade-v2-waveform-design.md). The controller
+    // owns registration, the codec and the transmit sequence; MainWindow
+    // connects it to the telemetry widgets and starts and stops mic capture.
+    // Declared after m_sessions so it is destroyed before the RadioModel it
+    // holds a reference to.
+    std::unique_ptr<RadeV2Controller> m_radeV2;
+    void onRadeV2Engaged(int sliceId);
+    void onRadeV2Disengaged(int sliceId);
+    // Keeps "RAD2 isn't receiving" in the status bar while that is so.
+    void onRadeV2ReceivingData(bool receiving);
+    QString m_radeV2NoDataMessage;  // the one shown, to clear no other
+    // Puts the slice in RAD2, for controls that mean "RADE" rather than name a
+    // mode. False, changing nothing, when this radio does not offer RAD2.
+    bool selectRad2(SliceModel* slice);
+#endif
+
+#ifdef HAVE_RADE_V2
+    // Sync/SNR display for the FreeDV waveform running on the radio (FDVU/FDVL).
+    // Shares the VFO and applet widgets with RAD2.
     int  m_fdvDisplaySliceId{-1};
     int  m_fdvSnrMeterIndex{-1};
     bool m_fdvSynced{false};
@@ -2569,6 +2603,8 @@ private:
     void deactivateFdvDisplay();
     void onFdvMeterUpdated(int index, float value);
     void onFdvMetersChanged();
+    // The applet, or null while a RAD2 slice has it: there is only one.
+    RadeApplet* fdvApplet() const;
 #endif
 
     // Center Lock — per-pan mode that keeps a selected slice centered while

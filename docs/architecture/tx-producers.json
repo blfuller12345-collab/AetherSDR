@@ -84,6 +84,16 @@
       "activities": []
     },
     {
+      "path": "src/core/RadeV2Controller.cpp",
+      "creates": [
+        "registerTxProducer"
+      ],
+      "calls": [
+        "captureTxMedia"
+      ],
+      "activities": []
+    },
+    {
       "path": "src/core/RadioCertification.cpp",
       "creates": [
         "capture"
@@ -198,6 +208,7 @@
         "registerTxProducer"
       ],
       "calls": [
+        "abortProducerPtt",
         "captureDaxTxMedia",
         "noteDaxTxInput",
         "requestProducerPttOff",
@@ -238,6 +249,16 @@
       ],
       "calls": [],
       "activities": []
+    },
+    {
+      "path": "src/core/tnc/AgwpeService.cpp",
+      "creates": [
+        "captureProgram"
+      ],
+      "calls": [],
+      "activities": [
+        "Mox"
+      ]
     },
     {
       "path": "src/core/tnc/KissTncServer.cpp",

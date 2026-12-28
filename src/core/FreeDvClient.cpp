@@ -8,6 +8,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
+#include <chrono>
 #include <cmath>
 
 namespace AetherSDR {
@@ -27,10 +29,14 @@ void FreeDvClient::initialize()
     m_ws = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
     m_pingTimer = new QTimer(this);
     m_reconnectTimer = new QTimer(this);
+    m_reconnectTimer->setObjectName(QStringLiteral("reconnectTimer"));
     m_snrTimer = new QTimer(this);
 
     m_pingTimer->setSingleShot(false);
     m_reconnectTimer->setSingleShot(true);
+    m_silenceTimer = new QTimer(this);
+    m_silenceTimer->setObjectName(QStringLiteral("silenceTimer"));
+    m_silenceTimer->setSingleShot(true);
     m_snrTimer->setSingleShot(false);
     m_snrTimer->setInterval(1000);
 
@@ -41,23 +47,16 @@ void FreeDvClient::initialize()
     connect(m_reconnectTimer, &QTimer::timeout, this, &FreeDvClient::onReconnectTimer);
     connect(m_snrTimer,       &QTimer::timeout, this, &FreeDvClient::onSnrTimer);
 
+    connect(m_silenceTimer, &QTimer::timeout, this, [this] {
+        qCWarning(lcDxCluster) << "FreeDvClient: no data from server - reconnecting";
+        emit connectionError(QStringLiteral("No data from server, reconnecting"));
+        m_ws->abort();
+    });
+
     // Engine.IO ping keepalive — reply is handled in handleEngineIO
     connect(m_pingTimer, &QTimer::timeout, this, [this] {
-        if (m_ws->state() != QAbstractSocket::ConnectedState) {
-            return;
-        }
-        const qint64 silentMs = QDateTime::currentMSecsSinceEpoch() - m_lastRxMs;
-        if (silentMs > 2LL * m_pingIntervalMs + kSilenceSlackMs) {
-            qCWarning(lcDxCluster) << "FreeDvClient: no data for" << silentMs / 1000
-                                   << "s, reconnecting";
-            emit connectionError(QStringLiteral("No data from FreeDV Reporter, reconnecting"));
-            m_ws->abort();
-            if (m_pingTimer->isActive()) {  // abort() did not deliver disconnected()
-                onWsDisconnected();
-            }
-            return;
-        }
-        m_ws->sendTextMessage("2");  // client-side ping
+        if (m_ws->state() == QAbstractSocket::ConnectedState)
+            m_ws->sendTextMessage("2");  // client-side ping
     });
 }
 
@@ -92,15 +91,19 @@ void FreeDvClient::startConnection()
     m_stations.clear();
     m_intentionalDisconnect = false;
     m_reconnectAttempts = 0;
-    m_ws->open(QUrl(WsUrl));
+    m_ws->open(m_serverUrl);
     emit started();
 }
 
 void FreeDvClient::stopConnection()
 {
     m_intentionalDisconnect = true;
+    // disableReporting() just before this leaves the flag set, and the next
+    // session's first dropped connection would then skip the backoff.
+    m_authNeedsRefresh = false;
     if (m_pingTimer) m_pingTimer->stop();
     if (m_reconnectTimer) m_reconnectTimer->stop();
+    if (m_silenceTimer) m_silenceTimer->stop();
 
     if (m_ws && m_ws->state() != QAbstractSocket::UnconnectedState)
         m_ws->close();
@@ -117,12 +120,14 @@ void FreeDvClient::onWsConnected()
 {
     qCDebug(lcDxCluster) << "FreeDvClient: WebSocket connected";
     // Engine.IO open packet will arrive as the first text message
+    m_silenceTimer->start(DefaultPingIntervalMs + DefaultPingTimeoutMs);
 }
 
 void FreeDvClient::onWsDisconnected()
 {
     m_connected.store(false);
     m_pingTimer->stop();
+    m_silenceTimer->stop();
     emit stationsCleared();
     m_stations.clear();
 
@@ -136,7 +141,7 @@ void FreeDvClient::onWsDisconnected()
         m_authNeedsRefresh = false;
         m_reconnectAttempts = 0;
         qCDebug(lcDxCluster) << "FreeDvClient: reconnecting with updated auth";
-        m_ws->open(QUrl(WsUrl));
+        m_ws->open(m_serverUrl);
         return;
     }
 
@@ -161,15 +166,15 @@ void FreeDvClient::onReconnectTimer()
     if (m_intentionalDisconnect) return;
     m_reconnectAttempts++;
     qCDebug(lcDxCluster) << "FreeDvClient: reconnect attempt" << m_reconnectAttempts;
-    m_ws->open(QUrl(WsUrl));
+    m_ws->open(m_serverUrl);
 }
 
 // ── Engine.IO / Socket.IO framing ───────────────────────────────────────
 
 void FreeDvClient::onWsTextMessage(const QString& message)
 {
-    m_lastRxMs = QDateTime::currentMSecsSinceEpoch();
     if (message.isEmpty()) return;
+    if (m_silenceTimer->isActive()) m_silenceTimer->start();
     handleEngineIO(message);
 }
 
@@ -181,8 +186,11 @@ void FreeDvClient::handleEngineIO(const QString& raw)
         // Engine.IO Open — server sends JSON with sid, pingInterval, pingTimeout
         QJsonDocument doc = QJsonDocument::fromJson(raw.mid(1).toUtf8());
         QJsonObject obj = doc.object();
-        m_pingIntervalMs = obj.value("pingInterval").toInt(25000);
+        m_pingIntervalMs = obj.value("pingInterval").toInt(DefaultPingIntervalMs);
         m_pingTimer->start(m_pingIntervalMs);
+        m_silenceTimer->setInterval(std::chrono::milliseconds(
+            qint64(m_pingIntervalMs) + obj.value("pingTimeout").toInt(DefaultPingTimeoutMs)));
+        m_silenceTimer->start();
 
         // Send Socket.IO Connect packet ("40" = Engine.IO Message + Socket.IO Connect).
         // role="report" is required for full-participant auth — without it the server
@@ -245,7 +253,11 @@ void FreeDvClient::handleSocketIO(const QString& payload)
         qCDebug(lcDxCluster) << "FreeDvClient: Socket.IO connected";
         emit rawLineReceived("Connected to qso.freedv.org");
         if (m_reportingEnabled && !m_myCallsign.isEmpty()) {
-            sendInitialFreqChange();
+            // Server knows our callsign/grid from auth; freq_change only needs
+            // the frequency.
+            if (m_myFreqMhz > 0.0)
+                sendFreqChange(m_myFreqMhz);
+            sendTxReport();
             if (!m_myMessage.isEmpty())
                 sendEvent("message_update", QJsonObject{{"message", m_myMessage}});
         }
@@ -515,12 +527,37 @@ void FreeDvClient::sendEvent(const QString& name, const QJsonObject& data)
         QJsonDocument(arr).toJson(QJsonDocument::Compact)));
 }
 
-void FreeDvClient::sendInitialFreqChange()
+void FreeDvClient::sendFreqChange(double freqMhz)
 {
-    if (m_myFreqMhz <= 0.0) return;
-    // Server knows our callsign/grid from auth — freq_change only needs the frequency.
+    QString sideband;
+    {
+        QMutexLocker lock(&m_reportingModeMutex);
+        sideband = m_reportingSideband;
+    }
     sendEvent("freq_change", QJsonObject{
-        {"freq", static_cast<qint64>(m_myFreqMhz * 1.0e6)}
+        {"freq",     qRound64(freqMhz * 1.0e6)},
+        {"sideband", sideband}
+    });
+}
+
+void FreeDvClient::sendTxReport()
+{
+    sendEvent("tx_report", QJsonObject{
+        {"mode",         reportingMode()},
+        {"transmitting", m_transmitting}
+    });
+}
+
+void FreeDvClient::sendRxReport()
+{
+    if (!m_reportingEnabled || !m_connected.load()) return;
+    if (m_lastSnr <= -99.0f) return;
+    qCDebug(lcDxCluster) << "FreeDvClient: rx_report — callsign='"
+                         << m_rxCallsign << "' snr=" << m_lastSnr;
+    sendEvent("rx_report", QJsonObject{
+        {"callsign", m_rxCallsign},
+        {"mode",     reportingMode()},
+        {"snr",      qRound(m_lastSnr)}
     });
 }
 
@@ -533,6 +570,8 @@ void FreeDvClient::enableReporting(const QString& callsign, const QString& grid,
     m_mySoftwareVersion  = softwareVersion;
     m_myFreqMhz          = freqMhz;
     m_myMessage          = message;
+    m_transmitting       = false;
+    m_rxCallsign.clear();
     m_reportingEnabled   = true;
     m_snrTimer->start();
 
@@ -557,6 +596,8 @@ void FreeDvClient::disableReporting()
     m_snrTimer->stop();
     m_radeSynced = false;
     m_lastSnr    = -99.0f;
+    m_transmitting = false;
+    m_rxCallsign.clear();
 
     qCDebug(lcDxCluster) << "FreeDvClient: reporting disabled";
     emit reportingStateChanged(false);
@@ -565,9 +606,7 @@ void FreeDvClient::disableReporting()
         m_ws->state() != QAbstractSocket::ClosingState) {
         sendEvent("message_update", QJsonObject{{"message", QString()}});
         // freq=0 signals departure — server removes us from the map
-        sendEvent("freq_change", QJsonObject{
-            {"freq", static_cast<qint64>(0)}
-        });
+        sendFreqChange(0.0);
         // Reconnect as view-only
         m_authNeedsRefresh = true;
         m_pingTimer->stop();
@@ -586,19 +625,50 @@ void FreeDvClient::updateMessage(const QString& message)
 void FreeDvClient::reportFreqChange(double freqMhz)
 {
     m_myFreqMhz = freqMhz;
+    // The server files an rx_report under our last freq_change, so what was
+    // received on the old frequency would be spotted on the new one. Wait for a
+    // new SNR estimate; RAD2 decodes the callsign again within one text cycle.
+    m_rxCallsign.clear();
+    m_lastSnr = -99.0f;
     if (!m_reportingEnabled || !m_connected.load()) return;
-    sendEvent("freq_change", QJsonObject{
-        {"freq", static_cast<qint64>(freqMhz * 1.0e6)}
-    });
+    sendFreqChange(freqMhz);
+}
+
+void FreeDvClient::setReportingMode(const QString& mode, const QString& sideband)
+{
+    if (mode.isEmpty()) return;   // an empty mode would publish an unlabelled spot
+    QMutexLocker lock(&m_reportingModeMutex);
+    m_reportingMode = mode;
+    m_reportingSideband = sideband;
+}
+
+bool FreeDvClient::isReportableCallsign(const QString& text)
+{
+    // anchoredPattern() ends with \z, so unlike "$" it does not accept a
+    // trailing newline.
+    static const QRegularExpression pattern(QRegularExpression::anchoredPattern(
+        QStringLiteral("([A-Za-z0-9]+/)?[A-Za-z0-9]{1,3}[0-9][A-Za-z0-9]*[A-Za-z](/[A-Za-z0-9]+)?")));
+    return pattern.match(text).hasMatch();
+}
+
+QString FreeDvClient::reportingMode() const
+{
+    QMutexLocker lock(&m_reportingModeMutex);
+    return m_reportingMode;
 }
 
 void FreeDvClient::reportTxState(bool transmitting)
 {
-    if (!m_reportingEnabled || !m_connected.load()) return;
-    sendEvent("tx_report", QJsonObject{
-        {"mode",         QString("RADEV1")},
-        {"transmitting", transmitting}
-    });
+    if (!m_reportingEnabled || transmitting == m_transmitting) return;
+    m_transmitting = transmitting;
+    // Whoever answers may be a different station. onSnrTimer() is silent for the
+    // rest of the over.
+    if (transmitting) {
+        m_rxCallsign.clear();
+        m_lastSnr = -99.0f;
+    }
+    if (!m_connected.load()) return;
+    sendTxReport();
 }
 
 void FreeDvClient::updateRxSnr(float snrDb)
@@ -618,41 +688,35 @@ void FreeDvClient::updateRxSynced(bool synced)
     }
 }
 
-void FreeDvClient::updateRxCallsign(const QString& callsign)
+void FreeDvClient::updateRxText(const QString& text)
 {
-    qCDebug(lcDxCluster) << "FreeDvClient: EOO callsign received:" << callsign
-                        << "reporting=" << m_reportingEnabled.load()
-                        << "connected=" << m_connected.load()
-                        << "synced=" << m_radeSynced
-                        << "snr=" << m_lastSnr;
-    m_rxCallsign = callsign;
+    if (!m_reportingEnabled) return;
+    if (!isReportableCallsign(text)) {
+        qCDebug(lcDxCluster) << "FreeDvClient: received text is not a callsign, not reported:"
+                             << text;
+        return;
+    }
+    // The engine reports the text before the sync change of the same block, and
+    // reporting can be switched on in the middle of an over.
+    m_radeSynced = true;
 
-    // Send an immediate rx_report on EOO receipt — do not wait for the 1-second
-    // timer. The EOO frame is the last frame of the transmission; sync drops
-    // within ~100–500ms afterward, which clears m_rxCallsign before the timer
-    // can fire. Reporting is not gated on m_radeSynced here because we just
-    // decoded a valid callsign from the signal, so clearly reception was good.
-    if (!m_reportingEnabled || !m_connected.load()) return;
-    if (m_lastSnr <= -99.0f) return;
-    qCDebug(lcDxCluster) << "FreeDvClient: sending immediate rx_report for EOO callsign" << callsign;
-    sendEvent("rx_report", QJsonObject{
-        {"callsign", m_rxCallsign},
-        {"mode",     QString("RADEV1")},
-        {"snr",      static_cast<int>(m_lastSnr)}
-    });
+    const QString callsign = text.toUpper();
+    if (callsign == m_rxCallsign) return;   // the 1 s timer carries repeats
+    m_rxCallsign = callsign;
+    // If the SNR is not known yet this sends nothing, and the timer reports it.
+    sendRxReport();
 }
 
 void FreeDvClient::onSnrTimer()
 {
-    if (!m_reportingEnabled || !m_connected.load() || !m_radeSynced) return;
-    if (m_lastSnr <= -99.0f) return;
-    qCDebug(lcDxCluster) << "FreeDvClient: periodic rx_report — callsign='"
-                         << m_rxCallsign << "' snr=" << m_lastSnr;
-    sendEvent("rx_report", QJsonObject{
-        {"callsign", m_rxCallsign},
-        {"mode",     QString("RADEV1")},
-        {"snr",      static_cast<int>(m_lastSnr)}
-    });
+    if (!m_radeSynced) return;
+    // The receiver gets no audio while we transmit, so its sync can stay up
+    // through the over.
+    if (m_transmitting) return;
+    // Sync is enough, with an empty callsign until one decodes, as freedv-gui
+    // reports it. A mistuned signal can hold V2 sync and be reported too, but
+    // waiting for a callsign hid weak stations that were being received.
+    sendRxReport();
 }
 
 } // namespace AetherSDR

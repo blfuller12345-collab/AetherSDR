@@ -54,6 +54,7 @@
 #include "core/backends/ProfileRequest.h"
 #include "core/backends/NtpSourceRequest.h"
 #include "core/backends/WaveformEnvRequest.h"
+#include "core/backends/WaveformSession.h"
 #include "core/backends/MemoryRequest.h"
 #include "core/backends/SliceLifecycleRequest.h"
 #include "core/backends/RestoredRadioState.h"
@@ -137,12 +138,11 @@ struct MemoryRecallDetails {
 //  3. WORKERS ARE THE BACKEND'S PRIVATE BUSINESS. Nothing above the seam may
 //     observe, name or wait on them; consumers ask the backend (healthSnapshot(),
 //     linkStats(), dspChains()) and it answers from cache. Sole transitional
-//     exception: FlexBackend::connection()/panStream() and SimBackend's
-//     equivalents, which RadioModel drives directly (including
-//     BlockingQueuedConnection) until #5262 M4 / #5554 §2.6. No new call site may
+//     exception: FlexBackend::panStream() and SimBackend::panStream(), which
+//     RadioModel drives directly until #5262 M4 / #5554 §2.6. No new call site may
 //     join them, and every handler bound to them is generation-guarded per rule 5.
-//     Their statusIngress() is not a worker: it lives on this thread and is the
-//     one way their wire lines reach the model (docs/agents/backends.md).
+//     Those backends' statusIngress() is not a worker: it lives on this thread
+//     and is the one way their wire lines reach the model (docs/agents/backends.md).
 //  4. SEAM PAYLOADS ARE DECLARED AND REGISTERED IN ONE PLACE. Every type crossing
 //     the seam (*Delta structs, MeterDef, LinkStats) has Q_DECLARE_METATYPE in
 //     its header AND qRegisterMetaType in RadioModel's constructor. Qt 6 queued
@@ -322,6 +322,23 @@ public:
                                                const RadioControlCompletion& = {},
                                                const RadioControlFence& = {})
     { return ReceiveDispatch::Unsupported; }
+    // One step in the life of a waveform this client hosts. Gated by
+    // capabilities().waveformHost. Open's completion answers the registration;
+    // waveformSessionEvent reports everything after it, including Opened.
+    virtual ReceiveDispatch requestWaveformSession(const WaveformSessionRequest&,
+                                                   const RadioControlCompletion& = {},
+                                                   const RadioControlFence& = {})
+    { return ReceiveDispatch::Unsupported; }
+    // Host audio for an open waveform, mono at WaveformSpec::kSampleRateHz: the
+    // decoded speech for the slice, or the modulated signal to transmit. Dropped
+    // when the waveform is not open, or for Transmit after a cancel.
+    virtual void submitWaveformAudio(const QString& name, WaveformAudioPath path,
+                                     const std::vector<float>& mono)
+    {
+        Q_UNUSED(name);
+        Q_UNUSED(path);
+        Q_UNUSED(mono);
+    }
     // One command toward the radio's NTP time source list. Gated by
     // capabilities().ntpSourceControl; ntpSourceChanged is the only confirmation.
     virtual ReceiveDispatch requestNtpSource(const NtpSourceRequest&,
@@ -420,24 +437,22 @@ public:
     virtual bool connectionClosing() const { return false; }
     virtual void decideConnectionCertificate(quint64, bool) {}
     virtual std::optional<ConnectionSession> connectionSession() const { return std::nullopt; }
+    // A command transport can be selected before it has a session snapshot.
+    virtual bool hasCommandPlane() const { return false; }
+    virtual bool acceptsClosedRegistration(quint64) const { return false; }
+    virtual void setRadioReportedCapacity(int, int) {}
+    virtual void registerReceiveTransport(const SessionCommandGuard&, const RadioControlCompletion& done)
+    {
+        done({RadioControlReply::Kind::Cancelled, -1, {}});
+    }
+    virtual QVector<AudioStreamDiagnostics> audioStreamDiagnostics() const { return {}; }
+    virtual void resetAudioStreamDiagnostics() {}
     // Start after client registration; a port collision may request one rebind.
     virtual ReceiveTransportResult startReceiveTransport(bool rebind = false)
     { Q_UNUSED(rebind); return {}; }
     virtual bool isConnected() const = 0;
 
-    // A session with the radio is up, WHATEVER TRANSPORT CARRIED IT.
-    //
-    // Exists because "connected" is not observable inside a backend on every
-    // path: a Flex LAN session runs through the RadioConnection the backend
-    // owns, but a SmartLink session is driven by RadioModel against a
-    // WanConnection the backend never sees, and connectRadio() is skipped for
-    // that family entirely. A backend with per-session work to do therefore had
-    // no edge to hang it on that covered both.
-    //
-    // Default is a no-op, so a backend that needs nothing is unaffected. It
-    // carries no argument on purpose: a backend that wants to know WHICH radio
-    // already has its own channels for that, and widening this verb would make
-    // every backend care about the transport it was told to ignore.
+    // Runs for every transport after the model accepts the handshake.
     virtual void onRadioSessionEstablished() {}
 
     // ---- intents DOWN: canonical core-profile verbs (grow per burndown) ----
@@ -1338,6 +1353,7 @@ signals:
     void connectionCertificateRequired(quint64 attempt, const QString& host,
                                        const QString& expected, const QString& presented);
     void connectionPingMeasured(int milliseconds);
+    void receiveDataMissing();
     void connected();
     void disconnected();
     void disconnectStatus(const QString& message);
@@ -1536,6 +1552,14 @@ signals:
     // PRE-mute, PRE-gain and PRE-balance, like Flex DAX: muting a slice must not stop
     // a decoder on it. Flex does not emit this; its DAX channels are per-slice.
     void sliceAudioFrameReady(int sliceId, const AetherSDR::PcmFrame& pcm);
+
+    // A hosted waveform (requestWaveformSession): its lifecycle and TX state,
+    // its received passband, and its transmit clock. A tick asks for `samples`
+    // of modulated audio; `synthesized` means the host is clocking out a tail
+    // after the radio stopped asking.
+    void waveformSessionEvent(const AetherSDR::WaveformSessionEvent& event);
+    void waveformRxBlock(const AetherSDR::WaveformRxBlock& block);
+    void waveformTxClock(const QString& name, int samples, bool synthesized);
     // ONE slice's raw IQ while setSliceIqTap() has it on: native float32 I,Q
     // pairs centred on the slice's pan centre, a signal above the centre at
     // positive frequency. For TCI IQ on a backend that demodulates in this

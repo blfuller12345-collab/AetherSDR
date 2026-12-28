@@ -49,6 +49,13 @@ MIDI control exists only in builds with `HAVE_MIDI`.
 | NR Cycle | `global.nrCycle` | Trigger |   |   |
 | AGC Cycle | `global.agcCycle` | Trigger |   |   |
 | Noise Reduction | `rx.nrEnable` | Toggle |   |   |
+| NNR (Neural NR) | `rx.nnrEnable` | Toggle |   |   |
+| MNR (Apple) | `rx.mnrEnable` | Toggle |   |   |
+| BNR (NVIDIA GPU) | `rx.bnrEnable` | Toggle |   |   |
+| NRL (Leaky LMS) | `rx.nrlEnable` | Toggle |   |   |
+| NRS (Speech) | `rx.nrsEnable` | Toggle |   |   |
+| RNN (Radio Neural) | `rx.rnnEnable` | Toggle |   |   |
+| NRF (Spectral) | `rx.nrfEnable` | Toggle |   |   |
 | Filter Width 100 Hz | `rx.filterWidth100` | Trigger |   |   |
 | Filter Width 250 Hz | `rx.filterWidth250` | Trigger |   |   |
 | Filter Width 400 Hz | `rx.filterWidth400` | Trigger |   |   |
@@ -159,7 +166,7 @@ MIDI control exists only in builds with `HAVE_MIDI`.
 | Headphone Volume | `global.hpVolume` | Slider | 0 to 100 |   |
 | Master Mute | `global.masterMute` | Toggle |   |   |
 | TX Button | `global.txButton` | Toggle |   |   |
-| RADE Modem | `global.rade` | Toggle |   | Only in builds with `HAVE_RADE` |
+| RADE Modem | `global.rade` | Toggle |   | Only in builds with `AETHER_ENABLE_RADE_V2` |
 | TNF Global | `global.tnfEnable` | Toggle |   |   |
 | Next Slice | `global.nextSlice` | Trigger |   |   |
 | Previous Slice | `global.prevSlice` | Trigger |   |   |

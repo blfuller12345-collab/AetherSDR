@@ -43,7 +43,7 @@ bool VoiceKeyerTxRoute::needsStream() const
 
 bool VoiceKeyerTxRoute::streamReady() const
 {
-    return m_audio && m_audio->txStreamId() != 0;
+    return m_audio && m_radio.daxTxStreamReady();
 }
 
 bool VoiceKeyerTxRoute::requestStream()
@@ -111,8 +111,9 @@ bool VoiceKeyerTxRoute::keyOn()
     m_context = m_radio.captureDaxTxMedia(m_request);
     if (!m_context.permitsDispatch(TxCoordinator::monotonicMs())) {
         // Keyed with nothing licensed to send: unkey here rather than hold the
-        // transmitter up with a silent carrier.
-        m_radio.requestProducerPttOff(m_request, TransmitModel::PttSource::Dax);
+        // transmitter up with a silent carrier. An abort, not a release: no
+        // message was sent, so no outro or end-of-over may delay it.
+        m_radio.abortProducerPtt(m_request, TransmitModel::PttSource::Dax);
         m_pttRequested = false;
         m_request = {};
         m_context = {};

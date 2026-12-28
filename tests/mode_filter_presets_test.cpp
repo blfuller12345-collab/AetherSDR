@@ -3,6 +3,7 @@
 // behaviour and several carry issue numbers; this pins them so the move out of
 // the widget, and anything after it, has to keep them.
 
+#include "gui/ModeFamily.h"
 #include "gui/ModeFilterPresets.h"
 #include "core/backends/RadioCapabilities.h"
 
@@ -25,7 +26,10 @@ private slots:
     void amAndFmStraddleIt_data();
     void amAndFmStraddleIt();
     void diguCentresOnItsOffsetAndClampsAt95();
+    void rad2PresetsHoldTheModem();
     void rttyStraddlesMarkAndSpace();
+    void rttyFloorFollowsTheShift_data();
+    void rttyFloorFollowsTheShift();
     void laddersAreNarrowToWide();
     void unknownModesGetTheSsbLadder();
     void fmLaddersRequireDeclaredControl();
@@ -156,6 +160,40 @@ void ModeFilterPresetsTest::diguCentresOnItsOffsetAndClampsAt95()
     QCOMPARE(wide.hi, 3000);
 }
 
+void ModeFilterPresetsTest::rad2PresetsHoldTheModem()
+{
+    if (!AetherSDR::ModeFamily::usesDiguOffsetPresets(QStringLiteral("RAD2"))) {
+        QSKIP("built without RADE V2");
+    }
+    const QString rad2 = QStringLiteral("RAD2");
+    SliceContext ctx;
+    // The narrowest preset is the filter the mode registers.
+    QCOMPARE(widthsForMode(rad2).first(), 1400);
+    const Edges own = edgesForWidth(rad2, 1400, ctx);
+    QCOMPARE(own.lo, 800);
+    QCOMPARE(own.hi, 2200);
+
+    // No width (shortcut, wheel, saved preset) and no DIG offset, which other
+    // digital modes share, may cut the modem.
+    for (int offset = 0; offset <= 4000; offset += 100) {
+        ctx.diguOffset = offset;
+        for (int width = 50; width <= 6000; width += 50) {
+            const Edges e = edgesForWidth(rad2, width, ctx);
+            const QByteArray at = QStringLiteral("offset %1 width %2: %3..%4")
+                .arg(offset).arg(width).arg(e.lo).arg(e.hi).toUtf8();
+            QVERIFY2(e.lo >= 95 && e.lo <= 800 && e.hi >= 2200, at.constData());
+            // Keeping the asked width stops repeated offset steps widening it.
+            if (width >= 1400 && width < 3000) {
+                QVERIFY2(e.hi - e.lo == width, at.constData());
+            }
+        }
+    }
+
+    // Within that limit the offset still moves the passband.
+    ctx.diguOffset = 1600;
+    QCOMPARE(edgesForWidth(rad2, 2000, ctx).lo, 600);
+}
+
 void ModeFilterPresetsTest::rttyStraddlesMarkAndSpace()
 {
     SliceContext ctx;
@@ -167,9 +205,45 @@ void ModeFilterPresetsTest::rttyStraddlesMarkAndSpace()
     QVERIFY(e.lo < -170 && e.hi > 0);        // both tones inside the passband
 }
 
+void ModeFilterPresetsTest::rttyFloorFollowsTheShift_data()
+{
+    QTest::addColumn<int>("shift");
+    QTest::addColumn<QVector<int>>("expected");
+    QTest::newRow("narrow") << 100 << QVector<int>{250, 300, 350, 400, 500, 1000, 1500, 3000};
+    QTest::newRow("equal") << 150 << QVector<int>{250, 300, 350, 400, 500, 1000, 1500, 3000};
+    QTest::newRow("standard") << 170 << QVector<int>{270, 300, 350, 400, 500, 1000, 1500, 3000};
+    QTest::newRow("on-a-preset") << 200 << QVector<int>{300, 350, 400, 500, 1000, 1500, 3000};
+    QTest::newRow("wide") << 850 << QVector<int>{950, 1000, 1500, 3000};
+    QTest::newRow("beyond") << 4000 << QVector<int>{4100};
+}
+
+void ModeFilterPresetsTest::rttyFloorFollowsTheShift()
+{
+    QFETCH(int, shift);
+    QFETCH(QVector<int>, expected);
+    const QString rtty = QStringLiteral("RTTY");
+    const AetherSDR::ReceiveFilterControl limited{
+        AetherSDR::SliceFrequencyControl::Authority::Radio, {}, 50};
+    const AetherSDR::ReceiveFilterControl unlimited{
+        AetherSDR::SliceFrequencyControl::Authority::Engine, {}};
+    QCOMPARE(raiseRttyFloor(rtty, widthsForMode(rtty), &limited, shift), expected);
+    QCOMPARE(raiseRttyFloor(rtty, widthsForMode(rtty), &unlimited, shift), widthsForMode(rtty));
+    QCOMPARE(raiseRttyFloor(rtty, widthsForMode(rtty), nullptr, shift), widthsForMode(rtty));
+    for (const QString mode : {QStringLiteral("CW"), QStringLiteral("DIGL")}) {
+        QCOMPARE(raiseRttyFloor(mode, widthsForMode(mode), &limited, shift), widthsForMode(mode));
+    }
+    if (expected.first() == shift + 100) {
+        SliceContext ctx;
+        ctx.rttyShift = shift;
+        const Edges edges = edgesForWidth(rtty, expected.first(), ctx);
+        QCOMPARE(edges.hi, 50);
+        QCOMPARE(edges.lo, -(shift + 50));
+    }
+}
+
 void ModeFilterPresetsTest::laddersAreNarrowToWide()
 {
-    for (const char* mode : {"USB", "AM", "CW", "DIGU", "RTTY", "DFM"}) {
+    for (const char* mode : {"USB", "AM", "CW", "DIGU", "RAD2", "RTTY", "DFM"}) {
         const QVector<int>& ladder = widthsForMode(QString::fromLatin1(mode));
         QVERIFY2(!ladder.isEmpty(), mode);
         for (int i = 1; i < ladder.size(); ++i) {

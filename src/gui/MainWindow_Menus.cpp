@@ -9,6 +9,9 @@
 
 #include "MainWindow.h"
 #include "models/CwDecodeSettings.h"
+#ifdef AETHER_ENABLE_RADE_V2
+#include "core/RadeV2Controller.h"
+#endif
 #include "AetherBuildIdentity.h"   // generated at build time (#5804)
 
 #include "workspace/WorkspaceController.h"
@@ -796,14 +799,15 @@ void MainWindow::buildMenuBar()
                 this, [this](const QString& msg) {
             QMetaObject::invokeMethod(m_freedvClient, [this, msg] { m_freedvClient->updateMessage(msg); });
         });
-#ifdef HAVE_RADE
+#ifdef AETHER_ENABLE_RADE_V2
         connect(dlg, &DxClusterDialog::freedvReportingToggled,
                 this, [this](bool on) {
-                    if (on) {
-                        if (m_radeEngine)
-                            startFreeDvReporting(m_radeSliceId);
-                    } else {
-                        stopFreeDvReporting(m_radeSliceId);
+                    if (!on) {
+                        stopFreeDvReporting(m_freedvReportSliceId);
+                        return;
+                    }
+                    if (m_radeV2 && m_radeV2->sliceId() >= 0) {
+                        startFreeDvReporting(m_radeV2->sliceId());
                     }
                 });
 #endif
@@ -1097,11 +1101,6 @@ void MainWindow::buildMenuBar()
     });
 #endif
 
-    // "Low-Latency DAX (FreeDV)" menu retired in v0.8.19 — the toggle
-    // it used to drive is now applied automatically by RADE mode, since
-    // RADE was the only consumer that ever actually wanted that route.
-    // See AudioEngine::setRadeMode().
-
     // ── Profiles menu ──────────────────────────────────────────────────────
     m_profilesMenu = menuBar()->addMenu("&Profiles");
     auto* profileMgrAct = m_profilesMenu->addAction("Profile Manager...");
@@ -1332,6 +1331,34 @@ void MainWindow::buildMenuBar()
             VfoWidget::setDefaultMarkerWidth(width);
             for (auto* vfo : findChildren<VfoWidget*>()) {
                 vfo->setMarkerWidth(width, /*persist=*/false);
+            }
+        });
+    }
+
+    auto* vfoFontMenu = viewMenu->addMenu("VFO Font Size");
+    auto* vfoFontGroup = new QActionGroup(vfoFontMenu);
+    vfoFontGroup->setExclusive(true);
+    connect(vfoFontMenu, &QMenu::aboutToShow, this, [vfoFontGroup] {
+        const int size = static_cast<int>(VfoDisplayDefaults::frequencySize());
+        for (auto* action : vfoFontGroup->actions()) {
+            action->setChecked(action->data().toInt() == size);
+        }
+    });
+    for (const auto& option : {
+             std::pair<const char*, VfoDisplayDefaults::FrequencySize>{
+                 "Small", VfoDisplayDefaults::FrequencySize::Small},
+             {"Medium", VfoDisplayDefaults::FrequencySize::Medium},
+             {"Large", VfoDisplayDefaults::FrequencySize::Large}}) {
+        auto* action = vfoFontMenu->addAction(option.first);
+        action->setObjectName(QStringLiteral("vfoFontSize") + QLatin1String(option.first));
+        action->setCheckable(true);
+        action->setData(static_cast<int>(option.second));
+        action->setChecked(option.second == VfoDisplayDefaults::frequencySize());
+        vfoFontGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, size = option.second] {
+            VfoDisplayDefaults::setFrequencySize(size);
+            for (auto* vfo : findChildren<VfoWidget*>()) {
+                vfo->setFrequencySize(size);
             }
         });
     }

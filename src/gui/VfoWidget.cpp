@@ -18,6 +18,7 @@
 #include "AgcGainText.h"
 #include "FmTonePresentation.h"
 #include "gui/CtcssToneLabel.h"
+#include "ModeFamily.h"
 #include "PhaseKnob.h"
 #include "TuningIndicatorBar.h"
 #include "ModeFilterPresets.h"
@@ -29,6 +30,7 @@
 #include "ComboStyle.h"
 #include "FrequencyEntryParser.h"
 #include "GuardedSlider.h"
+#include "SquelchSlider.h"
 #include "CenterMarkSlider.h"
 #include "RxApplet.h"
 #include "SliceColorManager.h"
@@ -594,6 +596,10 @@ VfoWidget::VfoWidget(QWidget* parent)
     });
 
     buildUI();
+    m_frequencySize = VfoDisplayDefaults::frequencySize();
+    applyFrequencySize();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
+            this, &VfoWidget::applyFrequencySize);
 
     // Meter view (standard S-Meter vs SmartMTR) is a global, live-updating
     // choice owned by MeterViewController.  Apply the current value, then track
@@ -1112,9 +1118,6 @@ void VfoWidget::buildUI()
 
     // ── Collapsed-mode frequency label (child of parent like close/lock) ───
     m_collapsedFreqLabel = new QLabel(btnParent);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_collapsedFreqLabel, "QLabel { background: rgba(10,10,20,220); border: 1px solid rgba(255,255,255,60);"
-        " border-radius: 3px; color: {{color.text.primary}}; font-size: 14px; font-weight: bold;"
-        " padding: 1px 4px; }");
     m_collapsedFreqLabel->setAlignment(Qt::AlignCenter);
     m_collapsedFreqLabel->hide();
     // Right-click → Add Spot must work in collapsed mode too (#4455); without
@@ -1124,36 +1127,24 @@ void VfoWidget::buildUI()
 
     // ── Frequency row (right-aligned, double-click to edit) ────────────────
     m_freqStack = new QStackedWidget;
-    m_freqStack->setFixedHeight(30);
 
     m_freqLabel = new QLabel("14.225.000");
     // font-family resolves via the user-pickable font.family.freq token —
     // RxApplet's frequency label reads the same token so both surfaces
     // re-theme in lockstep when the operator picks a new family in the
     // Theme Editor.
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_freqLabel, "QLabel { background: transparent;"
-                                " border: 1px solid rgba(255,255,255,80);"
-                                " border-radius: 3px;"
-                                " color: {{color.text.primary}}; font-size: {{font.size.freq}}px; font-weight: bold;"
-                                " font-family: {{font.family.freq}};"
-                                " padding: 0 0 0 2px; }");
     m_freqLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_freqLabel->installEventFilter(this);
     m_freqStack->addWidget(m_freqLabel);
 
     auto* freqEdit = new FreqLineEdit;
     m_freqEdit = freqEdit;
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_freqEdit, "QLineEdit { background: {{color.background.0}}; border: 1px solid {{color.accent}};"
-        " border-radius: 3px; color: #00e5ff; font-size: 22px;"
-        " font-family: {{font.family.freq}};"
-        " font-weight: bold; padding: 0 2px 0 0; }");
     m_freqEdit->setAlignment(Qt::AlignRight);
     // Size to fit "0000.000.000" at the label font size (4-digit MHz for XVTR/SHF)
     QFont labelFont;
     labelFont.setPixelSize(26);
     labelFont.setBold(true);
-    const int stackW = QFontMetrics(labelFont).horizontalAdvance("0000.000.000") + 8;
-    m_freqStack->setFixedWidth(stackW);
+    m_freqStackBaseWidth = QFontMetrics(labelFont).horizontalAdvance("0000.000.000") + 8;
     freqEdit->setHintText("MHz (e.g. 14.225)");
     m_freqEdit->installEventFilter(this);
     m_freqStack->addWidget(m_freqEdit);
@@ -1216,7 +1207,7 @@ void VfoWidget::buildUI()
         auto* freqRow = new QHBoxLayout;
         freqRow->setContentsMargins(0, 0, 0, 0);
         freqRow->setSpacing(4);
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
         m_radeStatusLabel = new QLabel;
         m_radeStatusLabel->setFixedHeight(16);
         m_radeStatusLabel->setTextFormat(Qt::RichText);
@@ -1248,8 +1239,8 @@ void VfoWidget::buildUI()
     m_captureStatusLabel->hide();
     root->addWidget(m_captureStatusLabel);
 
-#ifdef HAVE_RADE
-    // ── RADE info row: [callsign] [SNR] [offset] [stretch] ──────────────
+#ifdef HAVE_RADE_V2
+    // ── RADE info row: [SNR] [offset] [stretch] ──────────────
     // Hidden when RADE inactive; appears below frequency, above S-meter.
     {
         m_radeInfoRow = new QWidget;
@@ -1264,12 +1255,6 @@ void VfoWidget::buildUI()
         const QString infoStyle =
             "QLabel { color: #8090a0; font-size: 10px;"
             " background: transparent; border: none; padding: 0; margin: 0; }";
-
-        m_radeCallsignLabel = new QLabel;
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeCallsignLabel, "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
-            " background: transparent; border: none; padding: 0; margin: 0; }");
-        m_radeCallsignLabel->hide();
-        infoLayout->addWidget(m_radeCallsignLabel);
 
         m_radeSnrLabel = new QLabel("---");
         m_radeSnrLabel->setStyleSheet(infoStyle);
@@ -1743,11 +1728,10 @@ void VfoWidget::buildTabContent()
         m_sqlBtn->setFixedHeight(20);
         m_sqlBtn->setStyleSheet(kDspToggle + kDisabledBtn);
         sqlRow->addWidget(m_sqlBtn);
-        m_sqlSlider = new GuardedSlider(Qt::Horizontal);
+        m_sqlSlider = new SquelchSlider(this);
         m_sqlSlider->setAccessibleName("Squelch threshold");
         m_sqlSlider->setRange(0, 100);
         m_sqlSlider->setValue(20);
-        applyPrimarySliderStyle(m_sqlSlider);
         sqlRow->addWidget(m_sqlSlider, 1);
         m_sqlValueLbl = new QLabel("20");
         m_sqlValueLbl->setStyleSheet(kLabelStyle);
@@ -3062,38 +3046,30 @@ void VfoWidget::buildTabContent()
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(
             {"USB", "LSB", "CW", "AM", "SAM", "FM",
              "NFM", "DFM", "DSTR", "DIGU", "DIGL", "RTTY"}));
-#ifdef HAVE_RADE
-        m_modeCombo->addItem("RADE");
-#endif
         AetherSDR::applyComboStyle(m_modeCombo);
         m_modeCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         connect(m_modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
                 this, [this](int) {
             if (m_modeCombo->signalsBlocked()) return;
             QString mode = m_modeCombo->currentText();
-#ifdef HAVE_RADE
-            if (mode == "RADE") {
-                emit radeActivated(true, m_slice ? m_slice->sliceId() : -1);
-                return;
-            }
-            // Only deactivate RADE if it was active on THIS slice's widget —
-            // same guard used by the quick-mode buttons below (line ~1514).
-            // Without this, any slice switching away from a non-RADE mode
-            // would fire radeActivated(false) and kill RADE on a different pan.
-            if (m_radeActive)
-                emit radeActivated(false, m_slice ? m_slice->sliceId() : -1);
-#endif
-            if (!m_updatingFromModel && m_slice)
+            if (!m_updatingFromModel && m_slice) {
                 m_slice->setMode(mode);
+                // Refused (RAD2 while another program provides it): show what it is in.
+                const int actual = m_modeCombo->findText(m_slice->mode());
+                if (m_slice->mode() != mode && actual >= 0) {
+                    QSignalBlocker sb(m_modeCombo);
+                    m_modeCombo->setCurrentIndex(actual);
+                }
+            }
         });
 
         // Top row: dropdown + 3 configurable quick-mode buttons
         // Right-click any button to reassign its mode.
         // SSB toggles USB↔LSB; DIG toggles DIGU↔DIGL.
         auto& settings = AppSettings::instance();
-        m_quickModeAssign[0] = settings.value("ModeButton0", "USB").toString();
-        m_quickModeAssign[1] = settings.value("ModeButton1", "CW").toString();
-        m_quickModeAssign[2] = settings.value("ModeButton2", "AM").toString();
+        m_quickModeAssign[0] = quickModeAssignment(settings.value("ModeButton0", "USB").toString());
+        m_quickModeAssign[1] = quickModeAssignment(settings.value("ModeButton1", "CW").toString());
+        m_quickModeAssign[2] = quickModeAssignment(settings.value("ModeButton2", "AM").toString());
 
         auto* modeRow = new QHBoxLayout;
         modeRow->setSpacing(2);
@@ -3114,19 +3090,17 @@ void VfoWidget::buildTabContent()
                 }
                 if (!m_slice) return;
                 const QString& assign = m_quickModeAssign[i];
-#ifdef HAVE_RADE
-                if (assign == "RADE") {
-                    emit radeActivated(true, m_slice->sliceId());
-                    return;
-                }
-                // Deactivate RADE if switching away from it
-                if (m_radeActive)
-                    emit radeActivated(false, m_slice->sliceId());
-#endif
                 if (assign == "SSB") {
                     m_slice->setMode(m_slice->mode() == "USB" ? "LSB" : "USB");
                 } else if (assign == "DIG") {
                     m_slice->setMode(m_slice->mode() == "DIGU" ? "DIGL" : "DIGU");
+                } else if (!digitalVoiceModeSelectable(assign)) {
+                    // The slice refuses it; do not leave the button lit. Asked all the
+                    // same for a mode of our own, because the refusal says why.
+                    if (DigitalVoiceModeRegistry::modeForRadioMode(assign)) {
+                        m_slice->setMode(assign);
+                    }
+                    updateQuickModeButtons();
                 } else {
                     m_slice->setMode(assign);
                 }
@@ -3136,9 +3110,7 @@ void VfoWidget::buildTabContent()
             btn->setContextMenuPolicy(Qt::CustomContextMenu);
             connect(btn, &QPushButton::customContextMenuRequested, this, [this, i, btn](const QPoint& pos) {
                 QMenu menu;
-                const QStringList modes = filterUnavailableDigitalVoiceModes(
-                    {"USB", "LSB", "SSB", "CW", "AM", "SAM",
-                     "FM", "NFM", "DFM", "DSTR", "RTTY", "DIGU", "DIGL", "DIG"});
+                const QStringList modes = quickModeChoices();
                 for (const QString& m : modes) {
                     menu.addAction(m, [this, i, m] {
                         m_quickModeAssign[i] = m;
@@ -3148,15 +3120,6 @@ void VfoWidget::buildTabContent()
                         updateQuickModeButtons();
                     });
                 }
-#ifdef HAVE_RADE
-                menu.addAction("RADE", [this, i] {
-                    m_quickModeAssign[i] = "RADE";
-                    AppSettings::instance().setValue(
-                        QString("ModeButton%1").arg(i), "RADE");
-                    AppSettings::instance().save();
-                    updateQuickModeButtons();
-                });
-#endif
                 menu.exec(btn->mapToGlobal(pos));
             });
 
@@ -3557,8 +3520,8 @@ void VfoWidget::setCollapsed(bool collapsed)
         }
     } else {
         // Restore full width, remove fixed height constraint
-        setMinimumWidth(WIDGET_W);
-        setMaximumWidth(WIDGET_W);
+        setMinimumWidth(m_expandedWidth);
+        setMaximumWidth(m_expandedWidth);
         setMinimumHeight(0);
         setMaximumHeight(QWIDGETSIZE_MAX);
 
@@ -3597,7 +3560,7 @@ void VfoWidget::setCollapsed(bool collapsed)
             if (m_lastOnLeft)
                 btnX = pos().x() - btnSize - gap;
             else
-                btnX = pos().x() + WIDGET_W + gap;
+                btnX = pos().x() + m_expandedWidth + gap;
 
             int btnY = pos().y();
             if (m_closeSliceBtn && !m_hiddenBeforeCollapse.contains(m_closeSliceBtn)) {
@@ -3885,8 +3848,9 @@ bool VfoWidget::acceptsFilterEdges(int low, int high) const
 
 QVector<int> VfoWidget::defaultFilterWidths(const QString& mode) const
 {
-    return ModeFilters::widthsForMode(mode,
-        m_receiveFilterControl ? &*m_receiveFilterControl : nullptr);
+    const ReceiveFilterControl* control = m_receiveFilterControl ? &*m_receiveFilterControl : nullptr;
+    return ModeFilters::raiseRttyFloor(mode, ModeFilters::widthsForMode(mode, control),
+        control, m_slice ? m_slice->rttyShift() : 0);
 }
 
 void VfoWidget::setRadioFilterWidths(const QList<int>& widthsHz)
@@ -4088,6 +4052,76 @@ void VfoWidget::setFilterEdgesHidden(bool hide, bool persist)
         emit markerStyleChanged(m_markerWidth, m_filterEdgesHidden);
     }
     if (m_edgesBtn) m_edgesBtn->setChecked(!hide);
+}
+
+void VfoWidget::setFrequencySize(VfoDisplayDefaults::FrequencySize size)
+{
+    if (m_frequencySize == size) {
+        return;
+    }
+    m_frequencySize = size;
+    applyFrequencySize();
+}
+
+void VfoWidget::applyFrequencySize()
+{
+    auto& theme = ThemeManager::instance();
+    const double scale = VfoDisplayDefaults::frequencyScale(m_frequencySize);
+    const QString token = QStringLiteral("font.size.freq");
+    const QString labelPx = m_frequencySize == VfoDisplayDefaults::FrequencySize::Small
+        ? QStringLiteral("{{%1}}").arg(token)
+        : QString::number(qRound(theme.cssFragment(this, token).toInt() * scale));
+
+    theme.applyStyleSheet(m_freqLabel, QStringLiteral(
+        "QLabel { background: transparent;"
+        " border: 1px solid rgba(255,255,255,80);"
+        " border-radius: 3px;"
+        " color: {{color.text.primary}}; font-size: %1px; font-weight: bold;"
+        " font-family: {{font.family.freq}};"
+        " padding: 0 0 0 2px; }").arg(labelPx));
+    theme.applyStyleSheet(m_freqEdit, QStringLiteral(
+        "QLineEdit { background: {{color.background.0}}; border: 1px solid {{color.accent}};"
+        " border-radius: 3px; color: #00e5ff; font-size: %1px;"
+        " font-family: {{font.family.freq}};"
+        " font-weight: bold; padding: 0 2px 0 0; }").arg(qRound(22 * scale)));
+    if (m_collapsedFreqLabel) {
+        theme.applyStyleSheet(m_collapsedFreqLabel, QStringLiteral(
+            "QLabel { background: rgba(10,10,20,220); border: 1px solid rgba(255,255,255,60);"
+            " border-radius: 3px; color: {{color.text.primary}}; font-size: %1px; font-weight: bold;"
+            " padding: 1px 4px; }").arg(qRound(14 * scale)));
+    }
+
+    updateFrequencyGeometry();
+    updateCollapsedFrequencyLabel();
+}
+
+void VfoWidget::updateFrequencyGeometry()
+{
+    m_freqLabel->ensurePolished();
+    m_freqEdit->ensurePolished();
+    const double scale = VfoDisplayDefaults::frequencyScale(m_frequencySize);
+    const QString mhz(m_freqMhzDigits, QLatin1Char('0'));
+    const QFontMetrics labelMetrics = m_freqLabel->fontMetrics();
+    const int labelWidth = m_freqLabel->sizeHint().width()
+        - labelMetrics.horizontalAdvance(m_freqLabel->text())
+        + labelMetrics.horizontalAdvance(mhz + QStringLiteral(".000.000"));
+    const int editWidth =
+        m_freqEdit->fontMetrics().horizontalAdvance(mhz + QStringLiteral(".000000")) + 8;
+    const int digitsWidth = std::max(labelWidth, editWidth);
+    const QSize readout(
+        digitsWidth > m_freqStackBaseWidth ? digitsWidth + 2 : m_freqStackBaseWidth,
+        std::max({qRound(30 * scale), m_freqLabel->sizeHint().height(),
+                  m_freqEdit->minimumSizeHint().height()}));
+    if (m_freqStack->minimumSize() == readout) {
+        return;
+    }
+    m_freqStack->setFixedSize(readout);
+    m_expandedWidth = WIDGET_W + readout.width() - m_freqStackBaseWidth;
+    if (!m_collapsed) {
+        setMinimumWidth(m_expandedWidth);
+        setMaximumWidth(m_expandedWidth);
+        relayoutToCurrentContent();
+    }
 }
 
 void VfoWidget::loadDisplayPrefs()
@@ -4543,9 +4577,10 @@ void VfoWidget::updatePosition(int vfoX, int specTop, FlagDir dir)
 
     // Skip all moves if position unchanged — prevents repaint cascade on QRhiWidget
     const QPoint newPos = placement.rect.topLeft();
-    if (pos() == newPos && m_lastOnLeft == onLeft)
+    if (pos() == newPos && m_lastOnLeft == onLeft && m_positionedWidth == w)
         return;
     m_lastOnLeft = onLeft;
+    m_positionedWidth = w;
 
     move(newPos);
     syncShadowGeometry();
@@ -4586,19 +4621,7 @@ void VfoWidget::updatePosition(int vfoX, int specTop, FlagDir dir)
     }
 
     // Position collapsed frequency label next to the collapsed widget
-    if (m_collapsedFreqLabel && m_collapsed) {
-        const int freqGap = 2;
-        int freqX;
-        int freqH = m_collapsedFreqLabel->sizeHint().height();
-        int freqY = newPos.y() + (height() - freqH) / 2;  // vertically centered
-        int freqW = m_collapsedFreqLabel->sizeHint().width();
-        if (onLeft) {
-            freqX = newPos.x() - freqW - freqGap;
-        } else {
-            freqX = newPos.x() + w + freqGap;
-        }
-        m_collapsedFreqLabel->move(freqX, freqY);
-    }
+    updateCollapsedFrequencyLabel();
 }
 
 void VfoWidget::syncShadowGeometry()
@@ -5571,6 +5594,9 @@ void VfoWidget::setSlice(SliceModel* slice)
     }
     if (m_slice)
         m_slice->disconnect(this);
+    if (m_slice != slice) {
+        m_sqlSlider->setGate(SquelchGateState::Unavailable);
+    }
     m_slice = slice;
     syncAutoAgcThreshold();
     m_dspResetSlice = slice;
@@ -5670,10 +5696,6 @@ void VfoWidget::setSlice(SliceModel* slice)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(modes));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     });
@@ -5683,10 +5705,6 @@ void VfoWidget::setSlice(SliceModel* slice)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(m_slice->modeList()));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     }
@@ -5707,7 +5725,7 @@ void VfoWidget::setSlice(SliceModel* slice)
         // Categorize by mode family (supports future/unknown modes)
         bool isRtty = (mode == "RTTY");
         bool isCw   = isCwMode(mode);
-        bool isDig  = (mode == "DIGL" || mode == "DIGU" || mode == "NT");
+        bool isDig  = ModeFamily::isDigital(mode);
         bool isFm   = isFmRfMode(mode);
         bool hasToneControls = hasFmToneControls(mode);
         bool isFdv  = mode.startsWith("FDV");  // FDVU, FDVM, etc.
@@ -6003,6 +6021,7 @@ void VfoWidget::setSlice(SliceModel* slice)
         m_updatingFromModel = false;
         syncSqlVisuals();
     };
+    connect(m_slice, &SliceModel::squelchGateChanged, this, &VfoWidget::applySqlGateVisuals);
     connect(m_slice, &SliceModel::squelchChanged, this, [this, updateSquelchUi](bool on, int level) {
         if (m_slice && m_slice->externalReceiveReplacementActive()) {
             return;
@@ -6127,7 +6146,7 @@ void VfoWidget::setSlice(SliceModel* slice)
             m_digOffsetLabel->setText(QString::number(hz));
     });
     connect(m_slice, &SliceModel::diguOffsetChanged, this, [this](int hz) {
-        if (m_slice && m_slice->mode() == "DIGU")
+        if (m_slice && ModeFamily::usesDiguOffsetPresets(m_slice->mode()))
             m_digOffsetLabel->setText(QString::number(hz));
     });
     // RTTY Mark/Shift
@@ -6136,6 +6155,12 @@ void VfoWidget::setSlice(SliceModel* slice)
     });
     connect(m_slice, &SliceModel::rttyShiftChanged, this, [this](int hz) {
         m_shiftLabel->setText(QString::number(hz));
+        if (m_slice && m_slice->mode() == "RTTY" && m_radioFilterWidths.isEmpty()
+            && AppSettings::instance().value("FilterPresets_RTTY", "").toString().isEmpty()
+            && defaultFilterWidths(m_slice->mode()) != m_filterWidths) {
+            updateModeTab();
+            updateFilterHighlight();
+        }
     });
     // DAX
     connect(m_slice, &SliceModel::daxChannelChanged, this, [this](int ch) {
@@ -6420,7 +6445,7 @@ void VfoWidget::syncFromSlice()
     m_shiftLabel->setText(QString::number(m_slice->rttyShift()));
     m_rttyContainer->setVisible(isRtty);
     bool isCw = isCwMode(m_slice->mode());
-    bool isDig = (m_slice->mode() == "DIGL" || m_slice->mode() == "DIGU" || m_slice->mode() == "NT");
+    bool isDig = ModeFamily::isDigital(m_slice->mode());
     bool isFm = isFmRfMode(m_slice->mode());
     bool hasToneControls = hasFmToneControls(m_slice->mode());
     m_tabBtns[1]->setText(isFm ? "OPT" : "DSP");
@@ -6544,6 +6569,11 @@ void VfoWidget::updateFreqLabel()
         .arg(khzPart, 3, 10, QChar('0'))
         .arg(hzPart, 3, 10, QChar('0'));
     m_freqLabel->setText(freqText);
+    const int mhzDigits = std::max(2, static_cast<int>(QString::number(mhzPart).size()));
+    if (m_freqMhzDigits != mhzDigits) {
+        m_freqMhzDigits = mhzDigits;
+        updateFrequencyGeometry();
+    }
     scheduleFrequencyAnnouncement(freqText);
 
     // Keep collapsed frequency label in sync
@@ -6561,13 +6591,27 @@ void VfoWidget::updateCollapsedFrequencyLabel()
         : m_freqLabel->text();
     if (m_collapsedFreqLabel->text() != text) {
         m_collapsedFreqLabel->setText(text);
-        m_collapsedFreqLabel->adjustSize();
+    }
+    const QSize labelSize = m_collapsedFreqLabel->sizeHint();
+    if (m_collapsedFreqLabel->size() != labelSize) {
+        m_collapsedFreqLabel->resize(labelSize);
     }
     const int gap = 2;
-    const int x = m_lastOnLeft
-        ? pos().x() - m_collapsedFreqLabel->sizeHint().width() - gap
-        : pos().x() + COLLAPSED_W + gap;
-    const int y = pos().y() + (height() - m_collapsedFreqLabel->sizeHint().height()) / 2;
+    const int leftX = pos().x() - labelSize.width() - gap;
+    const int rightX = pos().x() + COLLAPSED_W + gap;
+    int x = m_lastOnLeft ? leftX : rightX;
+    const QWidget* labelParent = m_collapsedFreqLabel->parentWidget();
+    if (labelParent && labelParent != this && geometry().intersects(labelParent->rect())) {
+        const int maxX = labelParent->width() - labelSize.width();
+        const auto fits = [maxX](int candidate) {
+            return candidate >= 0 && candidate <= maxX;
+        };
+        if (!fits(x)) {
+            const int otherX = m_lastOnLeft ? rightX : leftX;
+            x = fits(otherX) ? otherX : std::max(0, std::min(x, maxX));
+        }
+    }
+    const int y = pos().y() + (height() - labelSize.height()) / 2;
     m_collapsedFreqLabel->move(x, y);
 }
 
@@ -6752,7 +6796,8 @@ void VfoWidget::refreshDspLevelTarget()
 //
 // The ladders and the width -> edges rule live in ModeFilterPresets now: the EQ
 // offers the same widths, and two copies of a rule this fiddly would have
-// drifted the first time one of them was corrected.
+// drifted the first time one of them was corrected. widthsForMode() there
+// already covers RAD2 via ModeFamily::isDigital().
 
 void VfoWidget::updateModeTab()
 {
@@ -7058,8 +7103,11 @@ void VfoWidget::rebuildFilterButtons()
             menu.addAction("Reset to Default", btn, [this, i] {
                 if (!m_slice) return;
                 const QVector<int> factory = defaultFilterWidths(m_slice->mode());
-                if (i >= factory.size()) return;
-                m_filterWidths[i] = factory[i];
+                const int folded = m_slice->mode() == "RTTY"
+                    ? std::max<int>(0, m_filterWidths.size() - factory.size()) : 0;
+                const int factoryIndex = std::max(0, i - folded);
+                if (factoryIndex >= factory.size()) return;
+                m_filterWidths[i] = factory[factoryIndex];
                 m_filterCustomLo[i] = INT_MIN;
                 m_filterCustomHi[i] = INT_MIN;
                 saveFilterPresets();
@@ -7488,9 +7536,19 @@ void VfoWidget::syncAutoAgcThreshold()
     }
 }
 
+void VfoWidget::applySqlGateVisuals()
+{
+    const bool on = mirrorsRxAppletSql() ? m_rxApplet->sqlMode() != RxApplet::SqlMode::Off
+                                         : standaloneSqlMode() != LocalSqlMode::Off;
+    const bool reported = on && m_slice && !m_slice->externalReceiveReplacementActive()
+        && m_squelchGateModes.contains(m_slice->mode(), Qt::CaseInsensitive);
+    m_sqlSlider->setGate(reported ? m_slice->squelchGate() : SquelchGateState::Unavailable);
+}
+
 void VfoWidget::syncSqlVisuals()
 {
     if (!m_sqlBtn || !m_sqlSlider) return;
+    const auto paintGate = qScopeGuard([this] { applySqlGateVisuals(); });
     const auto describeThreshold = qScopeGuard([this] {
         if (!m_exclusiveSquelch || !m_sqlSlider->isEnabled()
             || (m_slice && m_slice->externalReceiveReplacementActive())) { return; }
@@ -7834,6 +7892,8 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         ? m_radioModel->backendCapabilities().receiveFilterControl : std::nullopt;
     m_exclusiveSquelch = m_radioModel && m_radioModel->isConnected()
         ? exclusiveSquelchScaleValue(m_radioModel->backendCapabilities().squelchLevelScale) : std::nullopt;
+    m_squelchGateModes = m_radioModel && m_radioModel->isConnected()
+        ? m_radioModel->backendCapabilities().squelchGateModes : QStringList{};
     if (m_radioModel) {
         m_filterAvailability = new ControlAvailabilityRegistry(*m_radioModel, this);
         m_filterAvailability->registerRestriction(m_txAntBtn,
@@ -7950,6 +8010,7 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 [this](bool connected, const RadioCapabilities& caps) {
             m_receiveFilterControl = connected ? caps.receiveFilterControl : std::nullopt;
             m_exclusiveSquelch = connected ? exclusiveSquelchScaleValue(caps.squelchLevelScale) : std::nullopt;
+            m_squelchGateModes = connected ? caps.squelchGateModes : QStringList{};
             updateAntennaButtons();
             configureRepeaterReverseControl();
             configureFmToneControls();
@@ -7972,6 +8033,7 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
     if (m_slice) {
         updateModeTab();
     }
+    applySqlGateVisuals();
 }
 
 void VfoWidget::configureFmToneControls()
@@ -8400,7 +8462,7 @@ bool VfoWidget::eventFilter(QObject* obj, QEvent* event)
 
 // ── RADE status indicator ─────────────────────────────────────────────────
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
 void VfoWidget::setRadeActive(bool on, const QString& label)
 {
     m_radeLabel = label;
@@ -8418,7 +8480,6 @@ void VfoWidget::setRadeActive(bool on, const QString& label)
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_radeSnrLabel, "QLabel { color: {{color.text.secondary}}; font-size: 10px;"
                 " background: transparent; border: none; padding: 0; margin: 0; }");
             m_radeOffsetLabel->hide();
-            m_radeCallsignLabel->hide();
         }
     }
     relayoutToCurrentContent();
@@ -8435,10 +8496,6 @@ void VfoWidget::setRadeSynced(bool synced)
             " background: transparent; border: none; padding: 0; margin: 0; }");
         m_radeSnrLabel->setText("---");
         m_radeOffsetLabel->hide();
-    } else {
-        // New sync acquired \u2014 clear callsign from previous transmission
-        m_radeCallsignLabel->setText({});
-        m_radeCallsignLabel->hide();
     }
 }
 
@@ -8459,18 +8516,6 @@ void VfoWidget::setRadeFreqOffset(float hz)
     const QString sign = (hz >= 0) ? "+" : "";
     m_radeOffsetLabel->setText(QString("%1%2Hz").arg(sign).arg(static_cast<int>(hz)));
     m_radeOffsetLabel->show();
-}
-
-void VfoWidget::setRadeCallsign(const QString& callsign)
-{
-    if (!m_radeCallsignLabel) return;
-    if (callsign.isEmpty()) {
-        m_radeCallsignLabel->setText({});
-        m_radeCallsignLabel->hide();
-    } else {
-        m_radeCallsignLabel->setText(callsign);
-        m_radeCallsignLabel->show();
-    }
 }
 #endif
 

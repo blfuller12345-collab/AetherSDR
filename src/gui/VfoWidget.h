@@ -18,6 +18,7 @@
 #include "EscAutoSweep.h"
 #include "core/KiwiSdrProtocol.h"
 #include "core/backends/RadioCapabilities.h"
+#include "gui/VfoDisplayDefaults.h"
 
 class QPushButton;
 class ScrollableLabel;
@@ -38,6 +39,7 @@ class QShowEvent;
 
 namespace AetherSDR {
 
+class SquelchSlider;
 class SliceModel;
 class TransmitModel;
 class RadioModel;
@@ -340,12 +342,13 @@ public:
     // for non-split slices, both-sides for split pairs (#2761).
     bool onLeft() const { return m_lastOnLeft; }
 
-#ifdef HAVE_RADE
+// Display only. The label says whose status it is: RAD2, or the FreeDV waveform
+// running on the radio.
+#ifdef HAVE_RADE_V2
     void setRadeActive(bool on, const QString& label = QStringLiteral("RADE"));
     void setRadeSynced(bool synced);
     void setRadeSnr(float snrDb);
     void setRadeFreqOffset(float hz);
-    void setRadeCallsign(const QString& callsign);
 #endif
 
 Q_SIGNALS:
@@ -356,9 +359,6 @@ Q_SIGNALS:
     void lockToggled(bool locked);
     // Client-side DSP signals deleted with the buttons — overlay menu
     // and AetherDSP applet handle those toggles directly now.
-#ifdef HAVE_RADE
-    void radeActivated(bool on, int sliceId);
-#endif
     void recordToggled(bool on);
     void playToggled(bool on);
     void aetherDspRequested();     // user clicked the ADSP button on the DSP tab
@@ -478,6 +478,7 @@ private:
     std::optional<ReceiveFilterControl> m_receiveFilterControl;
     // exclusiveSquelchScaleValue(caps.squelchLevelScale): the receiver's own gate.
     std::optional<SquelchLevelScale> m_exclusiveSquelch;
+    QStringList m_squelchGateModes;
     QPushButton* m_filterUnavailable{nullptr};
     QVector<int> defaultFilterWidths(const QString& mode) const;
     bool acceptsFilterEdges(int low, int high) const;
@@ -685,6 +686,7 @@ private:
     int agcThresholdMinimum() const;
     int agcThresholdMaximum() const;
     void syncSqlVisuals();
+    void applySqlGateVisuals();
 public:
     void setDiversityAllowed(bool allowed);
     void setCwAutotuneLicensed(bool licensed);
@@ -734,7 +736,16 @@ public:
     static void setDefaultFilterEdgesHidden(bool hide);
     void setMarkerWidth(int widthPx, bool persist = true);
     void setFilterEdgesHidden(bool hide, bool persist = true);
+    void setFrequencySize(VfoDisplayDefaults::FrequencySize size);
 private:
+    void applyFrequencySize();
+    void updateFrequencyGeometry();
+    VfoDisplayDefaults::FrequencySize m_frequencySize{
+        VfoDisplayDefaults::FrequencySize::Small};
+    int m_freqStackBaseWidth{0};
+    int m_freqMhzDigits{2};
+    int m_expandedWidth{WIDGET_W};
+    int m_positionedWidth{0};
     int  m_markerWidth{1};
     bool m_filterEdgesHidden{false};
     // Marker: single button cycling Off → 1 px → 3 px on click.  Label
@@ -751,7 +762,7 @@ private:
     // recreated on each SSB grid rebuild, bound to the slice as source of truth.
     class AdaptiveFilterControls* m_adaptive{nullptr};
 
-    QSlider* m_sqlSlider{nullptr};
+    SquelchSlider* m_sqlSlider{nullptr};
     QComboBox* m_agcCmb{nullptr};
     QSlider* m_agcTSlider{nullptr};
     QLabel* m_agcValueLbl{nullptr};
@@ -934,10 +945,9 @@ private:
     // DAX tab
     QComboBox* m_daxCmb{nullptr};
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     QLabel*  m_radeStatusLabel{nullptr};   // freq row: "RADE ●" badge only
-    QWidget* m_radeInfoRow{nullptr};        // info row: callsign + SNR + offset
-    QLabel*  m_radeCallsignLabel{nullptr};  // hidden until EOO received
+    QWidget* m_radeInfoRow{nullptr};        // info row: SNR + offset
     QLabel*  m_radeSnrLabel{nullptr};       // "12dB" or "---"
     QLabel*  m_radeOffsetLabel{nullptr};    // "+125Hz" — hidden when no data
     bool     m_radeActive{false};

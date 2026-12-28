@@ -60,15 +60,16 @@ alone. MSVC flags and `Release` builds are unaffected.
 |---|---|---|
 | `ENABLE_RTL` | ON | Build the experimental receive-only RTL-SDR USB backend when both `librtlsdr` and single-precision FFTW (`fftw3f`) are found. Missing either disables the backend unless `REQUIRE_RTL=ON`. |
 
-**Neural CW decoders:** DeepFist and DeepCW build whenever ONNX Runtime is
-found at configure time (Apple Silicon macOS, Linux and Windows; the pinned
-runtime has no Intel-macOS build), with no separate option. Neither model is
+**Neural CW and RTTY decoders:** DeepFist, DeepCW and DeepRTTY build whenever
+ONNX Runtime is found at configure time (Apple Silicon macOS, Linux and Windows; the pinned
+runtime has no Intel-macOS build), with no separate option. No model is
 bundled: each downloads on first use from its upstream source at a pinned size
 and SHA-256. For developer qualification, the runtime environment variables
-`AETHER_DEEPFIST_MODEL_DIR` and `AETHER_DEEPCW_MODEL_DIR` point at a local
-copy instead; they are not CMake switches. See
-[the DeepFist guide](docs/deepfist-cw-backend.md). ggmorse remains the default
-CW receive decoder.
+`AETHER_DEEPFIST_MODEL_DIR`, `AETHER_DEEPCW_MODEL_DIR` and
+`AETHER_DEEPRTTY_MODEL_DIR` point at a local copy instead; they are not CMake
+switches. See [the DeepFist guide](docs/deepfist-cw-backend.md) and
+[the RTTY decoder notes](docs/rtty-decoder-implementation.md). ggmorse remains
+the default CW receive decoder, and AetherSDR's own decoder the default for RTTY.
 
 **Other radio families:** Flex, Hermes-Lite 2, Icom, ANAN-G2 and the synthetic
 demo backend are included in normal builds without separate enable switches.
@@ -81,7 +82,7 @@ receive/transmit limits. Compiling a backend does not establish hardware support
 
 | Option | Default | Purpose and prerequisites |
 |---|---|---|
-| `ENABLE_RADE` | ON | RADE digital voice using the vendored RADE/Opus sources. |
+| `ENABLE_RADE_V2` | ON | The RADE **V2** codec (`RAD2` mode), from the vendored `freedv/rade_c` plus the freedv-backend LDPC text channel, offered on radios that can host a client waveform (today, Flex on a LAN connection). OFF still builds the backend's generic waveform-hosting seam and its tests; only the codec and the RAD2 controller are left out, and SmartLink audio then uses a system or prebuilt Opus instead of the vendored one. See [the vendoring notes](third_party/radae_v2/AETHER_VENDORING.md). |
 | `ENABLE_DSTAR` | ON | Local D-STAR waveform helper using vendored smartsdr-dsp/ThumbDV support. |
 | `ENABLE_DATA2G` | ON | Vendored Data2G HF data modem core (`third_party/data2g`, RFC #7159) and AetherModem's receive-only **HF Data** tab. OFF builds without the core and hides the tab. |
 | `ENABLE_SPECBLEACH` | ON | NR4 spectral noise reduction. MSVC builds also need `clang-cl`; otherwise CMake disables it. |
@@ -143,8 +144,8 @@ the ASR library (`aetherasr`) sees.
 
 | Definition | Defined when |
 |---|---|
-| `HAVE_RADE` | RADE is built (`ENABLE_RADE`). |
-| `HAVE_OPUS` | RADE is built, or a system Opus is found. |
+| `HAVE_RADE_V2` | The RADE V2 codec is built (`ENABLE_RADE_V2`). |
+| `HAVE_OPUS` | RADE V2 is built, or a system Opus is found. |
 | `HAVE_SPECBLEACH` | `ENABLE_SPECBLEACH` is still ON after the MSVC `clang-cl` check. |
 | `HAVE_DFNR` | `ENABLE_DFNR` is still ON after the DeepFilterNet library check. |
 | `HAVE_NVIDIA_AFX` | `ENABLE_NVIDIA_AFX` on x86-64 Linux or Windows. |
@@ -165,14 +166,15 @@ These options are for development and qualification.
 
 | Option | Default | Purpose and prerequisites |
 |---|---|---|
-| `RADE_WAV_TAP` | OFF | Write diagnostic WAV files at RADE transmit tap points when RADE is built. Output directory: `RADE_TAP_DIR`. |
+| `ENABLE_RADE_V2_TAP` | OFF | Bench WAV taps on the RAD2 **transmit** chain (`tx1`-`tx5`). Needs `ENABLE_RADE_V2`. Output directory: `RADE_V2_TAP_DIR`. |
+| `ENABLE_RADE_V2_TAP_RX` | OFF | Bench WAV taps on the RAD2 **receive** chain (`rx1`-`rx4`). Deliberately separate from the transmit set: receive is the direction that accumulates without a natural end, so it is enabled on its own. Needs `ENABLE_RADE_V2`. |
 | `AETHER_ENABLE_FLEX_RETRY_SOCKET_TEST` | OFF | Build/register the Flex TCP retry diagnostic. Uses an ephemeral localhost TCP listener to check recovery after source-bound connection refusal; no radio is required. |
 | `AETHER_ENABLE_HL2_RECEIVER_CHURN_TEST` | OFF | Build/register the fake-EP6 receiver-churn test used by sanitizer runs. |
 | `AETHER_ENABLE_HL2_TX_LOOPBACK_TEST` | OFF | Build/register HL2 transmit-loopback and DSP-readback tests against an external `hpsdrsim` peer. The loopback test keys the simulated transmitter; a missing simulator produces a skip. |
 | `AETHER_ENABLE_HL2_SIGNAL_STOP_TEST` | OFF | Build the HL2 signal-stop child process. The loopback-UDP process test is registered on non-Windows hosts with Python 3. |
 | `AETHER_ENABLE_RADAR_GL_TEST` | OFF | Build/register the native-GPU weather-radar texture test. Needs a real OpenGL 3.2 context. |
 | `AETHER_BUILD_SPECTRUM_GESTURE_TEST` | OFF | Build/register `spectrum_confirmed_geometry_test`, which compiles the desktop application sources into a test binary to exercise the real `SpectrumWidget` gestures offscreen, and `spectrum_pan_pixels_retina_test`, the same binary at a Retina scale factor pinning the Flex pan `xpixels` cap, and `tx_waterfall_mask_filter_drag_test`, which pins the TX waterfall mask and the filter-drag guard against a real `MainWindow` (it binds the app's discovery listener, UDP 4992), and `pan_view_lock_widget_test`, which runs Lock view's gestures on a real `SpectrumWidget` (socket-free). |
-| `AETHER_SHARED_CORE` | OFF | Build `libaethercore` as a shared library so the test binaries fit on a hosted runner. For the sanitizer lanes, the Linux `ci.yml` and `full-suite.yml` builds, and local review builds (`/pr-review` step 7); never for releases; configuration fails on Windows. |
+| `AETHER_SHARED_CORE` | OFF | Build `libaethercore` as a shared library so the test binaries fit on a hosted runner. For the sanitizer lanes, the Linux `ci.yml` and `full-suite.yml` builds, and local review builds (`/pr-review` step 7); never for releases; configuration fails on Windows. Every build type except `Release` compiles with the same flags whether this is ON or OFF, so ccache can reuse objects between the two. |
 | `AETHER_FIRMWARE_DEV_OVERRIDES` | OFF | Honor the `AETHER_FIRMWARE_CATALOG` (another firmware catalog URL) and `AETHER_FIRMWARE_TRUST_KEYS` (extra Ed25519 firmware-signing keys, hex, comma-separated) environment variables, for testing a firmware publisher's own builds. Each override is logged when used. Never for releases: a release build installs only firmware listed at aethersdr.com and signed by a key built into it. |
 | `AETHER_UPDATE_DEV_OVERRIDES` | OFF | Honor four environment variables of the in-app updater, for trying an update end to end before there is a release to update to: `AETHER_UPDATE_MANIFEST_URL` (another signed manifest), `AETHER_UPDATE_TRUST_KEYS` (extra Ed25519 update-signing keys, hex, comma-separated), `AETHER_UPDATE_DOWNLOAD_BASE` (fetch release files from `<base>/<tag>/<asset>`; the URLs the manifest signs are still checked) and `AETHER_UPDATE_PRETEND_VERSION` (run as an older version; never passed on to the self-test or a restart). Each override is logged when used. `windows-installer.yml`'s `dev_overrides` dispatch input builds one, refused on a tag or with the Store flight. Never for releases. |
 
@@ -182,7 +184,7 @@ Additional cache values accept a value rather than ON/OFF:
 |---|---|---|
 | `AETHERSDR_SANITIZER` | `none` | `none`, `address`, `undefined`, `address,undefined`, or `thread`. Instruments the main CMake tree with a GNU-driver GCC/Clang build; MSVC and clang-cl are rejected, and so is combining `address` with `thread`. Adds `-g3 -fno-omit-frame-pointer` to every configuration, Release included. ExternalProject children need separate sanitizer flags. |
 | `DEEPFIST_MODEL_BASE_URL` | Empty (N9BC's `exp27_bt-champion` release) | Replaces the HTTPS directory holding the exact DeepFist model assets; empty uses the published release. The LICENSE asset carries its own pinned source. See [the DeepFist guide](docs/deepfist-cw-backend.md). |
-| `RADE_TAP_DIR` | `<build-directory>/rade_taps` | Directory for RADE WAV diagnostics; available when RADE and its taps are enabled. |
+| `RADE_V2_TAP_DIR` | Empty (the process working directory) | Where RAD2 tap WAVs are written, for `ENABLE_RADE_V2_TAP` and `ENABLE_RADE_V2_TAP_RX`. Also overridable at run time with the `AETHER_RADE_V2_TAP_DIR` environment variable, which takes precedence. |
 | `AETHER_TEST_FFTW_TIMELIMIT` | `0.001` | Seconds FFTW may spend measuring each plan under test; an empty value allows unbounded measurement. |
 | `AETHER_SANITIZER_TIMEOUT_SCALE` | `4` | Positive integer. Multiplier applied to every test `TIMEOUT` when the build is sanitizer-instrumented (`AETHERSDR_SANITIZER` set, or `-fsanitize=` in the global C/C++ flags or in any configuration's `CMAKE_<LANG>_FLAGS_<CONFIG>`). An uninstrumented build keeps every limit exactly as written. |
 

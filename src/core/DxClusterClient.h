@@ -71,7 +71,7 @@ private slots:
     void onReadyRead();
     void onSocketError(QAbstractSocket::SocketError err);
     void onReconnectTimer();
-    void onWatchdogTick();
+    void onSilenceTimer();
 
 private:
     bool isLoginPrompt(const QString& line) const;
@@ -93,7 +93,7 @@ private:
     QTcpSocket* m_socket{nullptr};
     QByteArray  m_readBuffer;
     QTimer*     m_reconnectTimer{nullptr};
-    QTimer*     m_watchdogTimer{nullptr};
+    QTimer*     m_silenceTimer{nullptr};
     QFile       m_logFile;
 
     QString m_logFileName{"dxcluster.log"};
@@ -108,20 +108,15 @@ private:
     bool    m_loggedIn{false};
     bool    m_goCluster{false};  // pre-login banner named GoCluster; reset per connection
     bool    m_intentionalDisconnect{false};
+    bool    m_silenceProbeSent{false};
     int     m_reconnectAttempts{0};
     int     m_connectEpoch{0};  // incremented each connectToCluster(); guards stale timeouts
-    qint64  m_lastRxMs{0};       // wall time of the last byte received
-    qint64  m_probeSentMs{0};    // 0 = no idle probe outstanding
 
     static constexpr int MaxReconnectDelayMs    = 60000;
     static constexpr int InitialReconnectDelayMs = 5000;
     static constexpr int ConnectTimeoutMs        = 10000;
-    // A half-open TCP link never reports an error, so silence is the only
-    // sign it died. After kIdleProbeMs with nothing received, send a command
-    // any node answers; no answer within kProbeReplyMs means reconnect.
-    static constexpr int kWatchdogTickMs = 15000;
-    static constexpr int kIdleProbeMs    = 5 * 60 * 1000;
-    static constexpr int kProbeReplyMs   = 60 * 1000;
+    static constexpr int SilenceProbeMs          = 5 * 60 * 1000;
+    static constexpr int SilenceReplyMs          = 60 * 1000;
 };
 
 } // namespace AetherSDR

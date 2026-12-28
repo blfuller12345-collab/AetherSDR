@@ -90,6 +90,23 @@ LogManager::LogManager()
         {"aether.vita49",     "VITA-49",      "UDP packet routing: FFT, waterfall, meters, DAX"},
         {"aether.dsp",        "DSP",          "NR2, RN2, CW decoder processing"},
         {"aether.rade",       "RADE",         "FreeDV Radio Autoencoder digital voice"},
+        // RADE V2 (RAD2) — four categories, all event-level rather than
+        // per-packet, so none needs the separate high-rate treatment that
+        // "aether.hl2.tx" below does.
+        //
+        // These were declared and then invisible: applyFilterRules() emits a
+        // blanket "aether.*.debug=false", which matches them, and API rules set
+        // via setFilterRules() outrank QT_LOGGING_RULES — so the environment
+        // variable could not reach them either. An OTA session on 2026-07-29
+        // produced ZERO lines from aether.radev2.codec for exactly this reason,
+        // and the absence read as "the callsign was never set" rather than as
+        // "the category was filtered". Registering them is what makes the
+        // toggle exist at all; a category not in this list has no way to be
+        // turned on.
+        {"aether.flex.waveform", "Flex waveform",  "Waveform registration and control plane: waveform create/set/remove and the stream ids"},
+        {"aether.radev2.codec", "RADE V2 codec",   "Codec core: start-up geometry, TX/RX callsign on the inline data channel, and end-of-over tail sizing"},
+        {"aether.flex.waveform.rx", "Flex waveform RX", "Inbound data plane: UDP bind, stream ids, VITA-49 sequence gaps"},
+        {"aether.flex.waveform.tx", "Flex waveform TX", "Transmit lifecycle: key, tail drain on the synthesized clock, and when it is safe to unkey"},
         {"aether.smartlink",  "SmartLink",    "Auth0 login, TLS tunnel, WAN streaming"},
         // Label leads with TCI: TciServer.cpp owns most of this category's call sites.
         // Not split into aether.tci because filter rules and saved settings key off the
@@ -114,7 +131,7 @@ LogManager::LogManager()
         {"aether.cw",         "CW / netCW",    "CW keying, MIDI paddle, iambic, and netCW timing"},
         {"aether.shistory",   "S History",     "Past-Signals voice detection: noise floor, region width, band-plan filter"},
         {"aether.ax25",       "AetherModem", "AX.25 modem lifecycle, RX/TX audio, demod, framing, and packet diagnostics"},
-        {"aether.ax25.link",  "AX.25 Link",  "Connected-mode data link: session open/close, measured round-trip vs configured T1, retransmits, idle-link polls"},
+        {"aether.ax25.link",  "AX.25 Link",  "Connected-mode data link: session open/close, measured round-trip vs configured T1, retransmits, idle-link polls, and the AGWPE server (Pat / Winlink)"},
         {"aether.waveform",   "Waveform",    "Docker waveform image install upload and local waveform helper lifecycle"},
         {"aether.kiwisdr",    "KiwiSDR",     "KiwiSDR remote RX antennas: connect, handshake, audio/waterfall negotiation, reconnect, profile lifecycle"},
         // ANAN Protocol 2. Curated because the speaker-audio bench has no other
@@ -268,6 +285,8 @@ bool LogManager::startLogging(const QString& path, bool mirrorToStderr)
         [this](const QString& newPath) {
             setActiveLogFilePath(newPath);
             updateLatestLogAlias(newPath);
+            // Startup pruning alone lets a long session outgrow the cap. (#8086)
+            pruneOldLogs(QFileInfo(newPath).absolutePath(), newPath);
         });
 
     if (!m_writer.start(path, mirrorToStderr))
@@ -458,7 +477,7 @@ LogManager::RetentionConfig LogManager::retentionConfig() const
     return cfg;
 }
 
-void LogManager::pruneOldLogs(const QString& dir)
+void LogManager::pruneOldLogs(const QString& dir, const QString& activePath)
 {
     const RetentionConfig cfg = retentionConfig();
     QDir d(dir);
@@ -478,7 +497,19 @@ void LogManager::pruneOldLogs(const QString& dir)
     qint64 cumulative = 0;
     int kept = 0;
     constexpr int kAlwaysKeep = 2;
+    // Account for the active log up front rather than trusting mtime order: a
+    // clock step can sort it last, and unlinking an open file on POSIX would
+    // leave the writer filling an invisible inode.
+    const QString active = activePath.isEmpty()
+        ? QString()
+        : QFileInfo(activePath).absoluteFilePath();
+    if (!active.isEmpty()) {
+        cumulative = QFileInfo(active).size();
+        kept = 1;
+    }
     for (const QFileInfo& fi : entries) {
+        if (!active.isEmpty() && fi.absoluteFilePath() == active)
+            continue;
         const qint64 sz = fi.size();
         const bool tooOld = cutoff.isValid()
             && fi.lastModified().isValid()

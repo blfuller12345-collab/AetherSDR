@@ -2231,6 +2231,8 @@ QJsonObject dspEngineSnapshot(const AudioEngine* a)
     tuning[QStringLiteral("nnr")] =
         QJsonObject{{QStringLiteral("strength"), a->nnrStrength()},
                     {QStringLiteral("model"), a->nnrModel()},
+                    {QStringLiteral("appliedSlot"), a->nnrAppliedSlot()},
+                    {QStringLiteral("rxModeCw"), a->rxModeCw()},
                     {QStringLiteral("alpha"), NnrSettings::alpha()},
                     {QStringLiteral("alphaKneeDb"), NnrSettings::alphaKnee()},
                     {QStringLiteral("tauSeconds"), NnrSettings::tau()},
@@ -5731,8 +5733,7 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
             : 0;
 
         QJsonArray modes;
-        const std::optional<DigitalVoiceModeId> activeMode =
-            DigitalVoiceModeRegistry::instance().activeMode();
+        const DigitalVoiceModeRegistry& registry = DigitalVoiceModeRegistry::instance();
         for (const DigitalVoiceModeDescriptor& mode
              : DigitalVoiceModeRegistry::supportedModes()) {
             QJsonObject modeSettings;
@@ -5755,8 +5756,7 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
                 {QStringLiteral("underlyingMode"), mode.underlyingMode},
                 {QStringLiteral("waveformName"), mode.waveformName},
                 {QStringLiteral("implemented"), true},
-                {QStringLiteral("active"), activeMode.has_value()
-                     && activeMode.value() == mode.id},
+                {QStringLiteral("active"), registry.isModeActive(mode.id)},
                 {QStringLiteral("settings"), modeSettings}
             });
         }
@@ -5897,11 +5897,11 @@ QJsonObject AutomationServer::doGet(const QString& model, const QString& selecto
             {QStringLiteral("available"), QFileInfo(executable).isExecutable()},
             {QStringLiteral("state"), DigitalVoiceWaveformProcess::stateName(process.state())},
             {QStringLiteral("active"), process.isActive()},
-            {QStringLiteral("activeMode"), activeMode.has_value()
-                 ? DigitalVoiceModeRegistry::descriptor(activeMode.value()).displayName
+            {QStringLiteral("activeMode"), registry.isModeActive(DigitalVoiceModeId::DStar)
+                 ? DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::DStar).displayName
                  : QString{}},
             {QStringLiteral("activeSliceId"),
-             DigitalVoiceModeRegistry::instance().activeSliceId()},
+             registry.activeSliceId(DigitalVoiceModeId::DStar)},
             {QStringLiteral("status"), process.statusText()},
             {QStringLiteral("lastError"), process.lastError()},
             {QStringLiteral("registrationName"), process.registrationName()},
@@ -8540,22 +8540,22 @@ QJsonObject AutomationServer::doSlice(const QString& action, const QString& arg)
             return err(QStringLiteral("no slice available"));
 
         const auto receiveDsp = radio->backendCapabilities().receiveDspControl;
-        if (receiveDsp && which != QLatin1String("squelch")) {
-            using Feature = ReceiveDspControl::Feature;
-            const Feature feature = which == QLatin1String("nr") ? Feature::Nr
-                : which == QLatin1String("anf") ? Feature::Anf : Feature::Nb;
-            if (on && !receiveDsp->supports(feature, s->mode())) {
+        bool available = true;
+        if (which == QLatin1String("nr")) {
+            available = radio->radioSideNoiseReductionAvailable(s->mode());
+        } else if (which == QLatin1String("anf")) {
+            available = radio->radioSideAutoNotchAvailable(s->mode());
+        } else if (receiveDsp && which != QLatin1String("squelch")) {
+            available = receiveDsp->supports(ReceiveDspControl::Feature::Nb, s->mode());
+        }
+        if (on && !available) {
+            if (receiveDsp) {
                 return err(QStringLiteral("refused: %1 is unavailable in receive mode %2")
                            .arg(which, s->mode()));
             }
-        } else {
-            if (on && which == QLatin1String("nr")
-                && !radio->radioSideNoiseReductionAvailable()) {
-                return err(QStringLiteral("refused: this radio has no radio-side noise reduction"));
-            }
-            if (on && which == QLatin1String("anf") && !radio->radioSideAutoNotchAvailable()) {
-                return err(QStringLiteral("refused: this radio has no auto notch"));
-            }
+            return err(which == QLatin1String("nr")
+                ? QStringLiteral("refused: this radio has no radio-side noise reduction")
+                : QStringLiteral("refused: this radio has no auto notch"));
         }
         // Set the level before enabling. Confirmed receivers merge these
         // field-specific requests into their pending recipe independently.

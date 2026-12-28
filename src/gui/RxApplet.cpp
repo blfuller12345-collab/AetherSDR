@@ -17,8 +17,10 @@
 #include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
 #include "FrequencyEntryParser.h"
 #include "GuardedSlider.h"
+#include "SquelchSlider.h"
 #include "CenterMarkSlider.h"
 #include "ComboStyle.h"
+#include "ModeFamily.h"
 #include "InteractionSettings.h"
 #include "SliceColorManager.h"
 #include "SliceLabel.h"
@@ -193,6 +195,11 @@ static const ModeSettings& modeSettingsFor(const QString& mode)
         {100, 300, 600, 1000, 1500, 2000},
         {1, 5, 10, 20, 100, 250, 500, 1000}
     };
+    // RAD2 — first 6 of ModeFilters::widthsForMode(); narrower cuts the modem
+    static const ModeSettings rad2Settings{
+        {1400, 1600, 1800, 2000, 2400, 3000},
+        {1, 5, 10, 20, 100, 250, 500, 1000}
+    };
     // RTTY
     static const ModeSettings rttySettings{
         {250, 300, 350, 400, 500, 1000},
@@ -207,7 +214,8 @@ static const ModeSettings& modeSettingsFor(const QString& mode)
     if (mode == "USB" || mode == "LSB")  return ssbSettings;
     if (mode == "AM"  || mode == "SAM")  return amSettings;
     if (isCwMode(mode))                  return cwSettings;
-    if (mode == "DIGU" || mode == "DIGL" || mode == "NT") return digSettings;
+    if (mode == "RAD2")                  return rad2Settings;
+    if (ModeFamily::isDigital(mode))     return digSettings;
     if (mode == "RTTY")                  return rttySettings;
     if (ModeFilters::isFmMode(mode) || mode == "DFM") {
         return fmSettings;
@@ -349,15 +357,8 @@ void RxApplet::buildUI()
             }
             const QString cur = slice->rxAntenna();
             // A station switch with no radio port beside it is the whole list.
-            QStringList menuOptions =
-                published || !station ? rxAntennaOptions() : QStringList{};
-            if (m_kiwiSdrManager) {
-                for (const QString& ant : m_kiwiSdrManager->virtualAntennaTokens()) {
-                    if (!ant.isEmpty() && !menuOptions.contains(ant)) {
-                        menuOptions.append(ant);
-                    }
-                }
-            }
+            QStringList menuOptions = withKiwiReceivers(
+                published || !station ? rxAntennaOptions() : QStringList{});
             if (menuOptions.isEmpty() && !station) {
                 menuOptions << QStringLiteral("ANT1") << QStringLiteral("ANT2");
             }
@@ -529,9 +530,6 @@ void RxApplet::buildUI()
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(
             {"USB", "LSB", "CW", "AM", "SAM", "FM",
              "NFM", "DFM", "DSTR", "DIGU", "DIGL", "RTTY"}));
-#ifdef HAVE_RADE
-        m_modeCombo->addItem("RADE");
-#endif
         AetherSDR::applyComboStyle(m_modeCombo);
         m_modeCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         connect(m_modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -543,19 +541,14 @@ void RxApplet::buildUI()
             // entry in m_modeCombo — it is toggled from the VFO-flag WFM
             // button — so there is no "turn WFM on" branch here.)
             emit wfmActivated(false, m_slice ? m_slice->sliceId() : -1);
-#ifdef HAVE_RADE
-            if (mode == "RADE") {
-                emit radeActivated(true, m_slice ? m_slice->sliceId() : -1);
-                return;
+            if (!m_slice) { return; }
+            m_slice->setMode(mode);
+            // Refused (RAD2 while another program provides it): show what it is in.
+            const int actual = m_modeCombo->findText(m_slice->mode());
+            if (m_slice->mode() != mode && actual >= 0) {
+                QSignalBlocker sb(m_modeCombo);
+                m_modeCombo->setCurrentIndex(actual);
             }
-            // "RADE" is client-side only — the radio echoes back the real mode
-            // (DIGL/DIGU) immediately, so mode() == "RADE" is never true in
-            // steady state. Emit unconditionally; MainWindow's
-            // sliceId == m_radeSliceId check is the authoritative filter that
-            // prevents spurious deactivations from non-RADE slices (#2026).
-            emit radeActivated(false, m_slice ? m_slice->sliceId() : -1);
-#endif
-            if (m_slice) m_slice->setMode(mode);
         });
         m_freqRow->addWidget(m_modeCombo);
 
@@ -1008,21 +1001,14 @@ void RxApplet::buildUI()
         m_sqlBtn->setFixedWidth(52);
         row->addWidget(m_sqlBtn);
 
-        m_sqlSlider = new GuardedSlider(Qt::Horizontal);
+        m_sqlSlider = new SquelchSlider(this);
         m_sqlSlider->setRange(0, 100);
         m_sqlSlider->setValue(20);
-        static_cast<GuardedSlider*>(m_sqlSlider)->setDragValueFormatter([this](int v) {
+        m_sqlSlider->setDragValueFormatter([this](int v) {
             if (m_sqlMode == SqlMode::Auto)
                 return QStringLiteral("%1 dB").arg(v);
             return QString::number(v);
         });
-        applyPrimarySliderStyle(m_sqlSlider);
-        // A closed squelch gate dims the fill. One sheet with a property rule:
-        // a gate flip re-polishes rather than re-resolving it (#6552).
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_sqlSlider,
-            primarySliderStyleTemplate() + QStringLiteral(
-                "QSlider[squelchGate=\"closed\"]::sub-page:horizontal"
-                " { background: {{color.slider.foreground.gateClosed}}; }"));
         row->addWidget(m_sqlSlider, 1);
 
         applySqlModeVisuals();
@@ -1468,41 +1454,77 @@ SquelchGateState RxApplet::shownSquelchGate() const
     return m_slice->squelchGate();
 }
 
-void RxApplet::applySqlGateVisuals()
+SquelchSlider::SquelchSlider(QWidget* parent)
+    : GuardedSlider(Qt::Horizontal, parent)
 {
-    if (!m_sqlSlider) {
-        return;
+    ThemeManager::instance().applyStyleSheet(this,
+        primarySliderStyleTemplate() + QStringLiteral(
+            "QSlider[squelchGate=\"closed\"]::sub-page:horizontal"
+            " { background: {{color.slider.foreground.gateClosed}}; }"));
+    m_settle.setSingleShot(true);
+    m_settle.setInterval(250);
+    connect(&m_settle, &QTimer::timeout, this, &SquelchSlider::announceGate);
+}
+
+// Replace only our suffix. A mode or availability change can supply a new
+// base description while a gate announcement is pending.
+static QString withGateLine(QString text, QChar separator, const QString& oldLine,
+                            const QString& newLine)
+{
+    if (!oldLine.isEmpty() && text.endsWith(separator + oldLine)) {
+        text.chop(oldLine.size() + 1);
     }
-    const SquelchGateState gate = shownSquelchGate();
-    // Closed takes the dimmed fill (the sheet's squelchGate rule); open and
-    // unreported keep the applet's.
-    const QString gateName = gate == SquelchGateState::Open ? QStringLiteral("open")
-        : gate == SquelchGateState::Closed ? QStringLiteral("closed") : QString();
-    if (m_sqlSlider->property("squelchGate").toString() != gateName) {
-        m_sqlSlider->setProperty("squelchGate", gateName);
-        m_sqlSlider->style()->unpolish(m_sqlSlider);
-        m_sqlSlider->style()->polish(m_sqlSlider);
-        m_sqlSlider->update();
+    if (!newLine.isEmpty()) {
+        text += separator + newLine;
     }
+    return text;
+}
+
+void SquelchSlider::setGate(SquelchGateState gate)
+{
+    QString name;
     QString line;
     if (gate == SquelchGateState::Open) {
-        line = tr("Gate open: audio passes.");
+        name = QStringLiteral("open");
+        line = RxApplet::tr("Gate open: audio passes.");
     } else if (gate == SquelchGateState::Closed) {
-        line = tr("Gate closed: audio muted.");
+        name = QStringLiteral("closed");
+        line = RxApplet::tr("Gate closed: audio muted.");
     }
-    // Only our own line is replaced, so a tooltip set elsewhere (a mode's
-    // unavailability reason) survives a gate change.
-    const auto withLine = [&](QString text, QLatin1Char sep) {
-        const QString old = sep + m_paintedSquelchGateLine;
-        if (!m_paintedSquelchGateLine.isEmpty() && text.endsWith(old)) {
-            text.chop(old.size());
+    if (property("squelchGate").toString() != name) {
+        setProperty("squelchGate", name);
+        style()->unpolish(this);
+        style()->polish(this);
+        update();
+    }
+    setToolTip(withGateLine(toolTip(), u'\n', m_liveLine, line));
+    if (m_liveLine != line) {
+        m_liveLine = line;
+        if (line.isEmpty()) {
+            m_settle.stop();
+        } else {
+            m_settle.start();
         }
-        return line.isEmpty() ? text : text + sep + line;
-    };
-    m_sqlSlider->setToolTip(withLine(m_sqlSlider->toolTip(), QLatin1Char('\n')));
-    m_sqlSlider->setAccessibleDescription(
-        withLine(m_sqlSlider->accessibleDescription(), QLatin1Char(' ')));
-    m_paintedSquelchGateLine = line;
+    }
+    if (!m_settle.isActive()) {
+        announceGate();
+    }
+}
+
+void SquelchSlider::announceGate()
+{
+    const QString text = withGateLine(accessibleDescription(), u' ', m_announcedLine, m_liveLine);
+    m_announcedLine = m_liveLine;
+    if (text != accessibleDescription()) {
+        setAccessibleDescription(text);
+    }
+}
+
+void RxApplet::applySqlGateVisuals()
+{
+    if (m_sqlSlider) {
+        m_sqlSlider->setGate(shownSquelchGate());
+    }
 }
 
 void RxApplet::applySqlButtonDescription()
@@ -2157,10 +2179,14 @@ void RxApplet::updateSliceButtons(const QList<SliceModel*>& slices, int activeSl
 void RxApplet::setSlice(SliceModel* slice)
 {
     m_pendingSquelchWrites.flush();
+    if (m_slice != slice) {
+        m_sqlSlider->setGate(SquelchGateState::Unavailable);
+    }
     if (m_slice) disconnectSlice(m_slice);
     m_slice = slice;
     loadClientSquelchIntent();
     if (m_slice) connectSlice(m_slice);
+    applySqlGateVisuals();
     syncAutoAgcThreshold();
     updateFreqLabel();
 }
@@ -2207,6 +2233,7 @@ void RxApplet::setRadioModel(RadioModel* radioModel)
         ? exclusiveSquelchScaleValue(m_radioModel->backendCapabilities().squelchLevelScale) : std::nullopt;
     m_squelchGateModes = m_radioModel && m_radioModel->isConnected()
         ? m_radioModel->backendCapabilities().squelchGateModes : QStringList{};
+    applySqlGateVisuals();
     if (!m_radioModel) {
         m_filterPassband->setEnabled(true);
         m_filterPassband->setAccessibleDescription(
@@ -2603,6 +2630,48 @@ QStringList RxApplet::rxAntennaOptions() const
     return options;
 }
 
+QStringList RxApplet::withKiwiReceivers(QStringList options) const
+{
+    if (m_kiwiSdrManager) {
+        for (const QString& ant : m_kiwiSdrManager->virtualAntennaTokens()) {
+            if (!ant.isEmpty() && !options.contains(ant)) {
+                options.append(ant);
+            }
+        }
+    }
+    return options;
+}
+
+QString RxApplet::currentRxAntennaChoice() const
+{
+    if (!m_slice) { return {}; }
+    const QString profileId = m_kiwiSdrManager
+        ? m_kiwiSdrManager->assignedProfileForSlice(m_slice->sliceId())
+        : QString();
+    return profileId.isEmpty() ? m_slice->rxAntenna()
+                               : m_kiwiSdrManager->virtualAntennaToken(profileId);
+}
+
+QString RxApplet::nextRxAntennaChoice() const
+{
+    if (!m_slice) { return {}; }
+    const QStringList choices = rxAntennaChoices();
+    const QString current = currentRxAntennaChoice();
+    const int at = static_cast<int>(choices.indexOf(current));
+    for (int step = 1; step <= choices.size(); ++step) {
+        const QString& choice = choices.at((at + step) % choices.size());
+        const QString profileId = m_kiwiSdrManager
+            ? m_kiwiSdrManager->profileIdForVirtualAntennaToken(choice)
+            : QString();
+        const int user = profileId.isEmpty()
+            ? -1 : m_kiwiSdrManager->assignedSliceForProfile(profileId);
+        if (choice != current && (user < 0 || user == m_slice->sliceId())) {
+            return choice;
+        }
+    }
+    return {};
+}
+
 QStringList RxApplet::txAntennaOptions() const
 {
     if (m_radioModel && m_radioModel->isConnected()
@@ -2821,10 +2890,6 @@ void RxApplet::connectSlice(SliceModel* s)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(modes));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     });
@@ -2833,10 +2898,6 @@ void RxApplet::connectSlice(SliceModel* s)
         QString cur = m_modeCombo->currentText();
         m_modeCombo->clear();
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(s->modeList()));
-#ifdef HAVE_RADE
-        if (m_modeCombo->findText("RADE") < 0)
-            m_modeCombo->addItem("RADE");
-#endif
         int idx = m_modeCombo->findText(cur);
         if (idx >= 0) m_modeCombo->setCurrentIndex(idx);
     }
@@ -2881,6 +2942,9 @@ void RxApplet::connectSlice(SliceModel* s)
     connect(s, &SliceModel::modeChanged, this, [this](const QString& mode) {
         m_filterPassband->setMode(mode);
         refreshFilterWidth();
+    });
+    connect(s, &SliceModel::rttyShiftChanged, this, [this](int) {
+        refreshRttyFilterFloor();
     });
     // Keep the width label switching between "AUTO" and the number as the
     // adaptive filter engages/disengages, matching the VFO flag. (#3945 review)
@@ -3268,7 +3332,7 @@ void RxApplet::applyFilterPreset(int widthHz)
 
 bool RxApplet::selectRxAntenna(const QString& token)
 {
-    if (!m_slice || token.isEmpty() || !rxAntennaOptions().contains(token)) return false;
+    if (!m_slice || token.isEmpty() || !rxAntennaChoices().contains(token)) return false;
     const QString profileId = m_kiwiSdrManager
         ? m_kiwiSdrManager->profileIdForVirtualAntennaToken(token)
         : QString();
@@ -3317,6 +3381,81 @@ void RxApplet::stepFilterWidth(int steps)
     const int next = steppedFilterWidthIndex(stepWidths, currentWidth, steps);
     if (next < 0) return;
     applyFilterPreset(stepWidths[next]);
+}
+
+ModeFilters::Edges RxApplet::filterPresetEdges(int index) const
+{
+    if (m_radioFilterWidths.isEmpty() && m_filterCustomLo[index] != INT_MIN) {
+        return {m_filterCustomLo[index], m_filterCustomHi[index]};
+    }
+    return ModeFilters::edgesForWidth(
+        m_slice->mode(), effectiveFilterWidths()[index],
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+}
+
+void RxApplet::activateFilterPreset(int index)
+{
+    const QVector<int>& widths = effectiveFilterWidths();
+    if (!m_slice || index < 0 || index >= widths.size()) {
+        return;
+    }
+    if (hasCompleteRxFilterPresets(m_radioFilterControl, widths.size())) {
+        if (m_radioModel) {
+            m_radioModel->selectRadioFilterPreset(
+                m_slice->sliceId(), m_radioFilterControl.presets.at(index).id);
+        }
+        return;
+    }
+    const ModeFilters::Edges edges = filterPresetEdges(index);
+    if (acceptsFilterEdges(edges.lo, edges.hi)) {
+        m_slice->setFilterWidth(edges.lo, edges.hi);
+    }
+}
+
+void RxApplet::cycleFilterPreset()
+{
+    const QVector<int>& widths = effectiveFilterWidths();
+    if (!m_slice || widths.isEmpty()) {
+        return;
+    }
+    const int count = static_cast<int>(widths.size());
+    const int low = m_slice->filterLow();
+    const int high = m_slice->filterHigh();
+    const auto inForce = [&](int index) {
+        if (hasCompleteRxFilterPresets(m_radioFilterControl, count)) {
+            return m_radioFilterControl.presets.at(index).id
+                == m_radioFilterControl.selectedPresetId;
+        }
+        const ModeFilters::Edges edges = filterPresetEdges(index);
+        return edges.lo == low && edges.hi == high;
+    };
+    int current = nearestFilterWidthIndex(widths, high - low);
+    for (int i = 0; i < count; ++i) {
+        if (inForce(i)) {
+            current = i;
+            break;
+        }
+    }
+    const auto repeatsEarlier = [&](int index) {
+        if (hasCompleteRxFilterPresets(m_radioFilterControl, count)) {
+            return false;
+        }
+        const ModeFilters::Edges edges = filterPresetEdges(index);
+        for (int i = 0; i < index; ++i) {
+            const ModeFilters::Edges earlier = filterPresetEdges(i);
+            if (earlier.lo == edges.lo && earlier.hi == edges.hi) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (int step = 1; step <= count; ++step) {
+        const int next = (current + step) % count;
+        if (!inForce(next) && !repeatsEarlier(next)) {
+            activateFilterPreset(next);
+            return;
+        }
+    }
 }
 
 void RxApplet::updateFilterButtons()
@@ -3523,8 +3662,10 @@ void RxApplet::updateModeSettings(const QString& mode)
         if (m_slice->displayAutoSquelch() || m_sqlMode == SqlMode::Auto) {
             m_slice->setRestoreManualSquelchAfterMode(true);
         }
+        // RAD2 lands in the digital family via ModeFamily::isDigital(), same
+        // reasoning as the ModeFilterPresets.cpp squelch/filter generalizations.
         if ((m_slice->receiveSquelchOn() || m_sqlMode == SqlMode::Auto)
-            && (mode == "DIGU" || mode == "DIGL" || mode == "NT" || mode == "RTTY"
+            && (ModeFamily::isDigital(mode) || mode == "RTTY"
                 || mode == "DFM")) {
             m_slice->suspendSquelchForDataMode();
         }
@@ -3564,7 +3705,26 @@ QVector<int> RxApplet::defaultFilterWidths(const QString& mode) const
             m_receiveFilterControl ? &*m_receiveFilterControl : nullptr);
         return widths.mid(0, 6);
     }
-    return modeSettingsFor(mode).filterWidths;
+    return ModeFilters::raiseRttyFloor(mode, modeSettingsFor(mode).filterWidths,
+        m_receiveFilterControl ? &*m_receiveFilterControl : nullptr,
+        m_slice ? m_slice->rttyShift() : 0);
+}
+
+void RxApplet::refreshRttyFilterFloor()
+{
+    if (!m_slice || m_slice->mode() != "RTTY" || !m_radioFilterWidths.isEmpty()
+        || !AppSettings::instance().value("FilterPresets_RTTY", "").toString().isEmpty()) {
+        return;
+    }
+    const QVector<int> widths = defaultFilterWidths(m_slice->mode());
+    if (widths == m_filterWidths) {
+        return;
+    }
+    m_filterWidths = widths;
+    m_filterCustomLo.fill(INT_MIN, widths.size());
+    m_filterCustomHi.fill(INT_MIN, widths.size());
+    rebuildFilterButtons();
+    updateFilterButtons();
 }
 
 void RxApplet::setRadioFilterWidths(const QList<int>& widthsHz)
@@ -3655,28 +3815,7 @@ void RxApplet::rebuildFilterButtons()
         btn->setStyleSheet(kButtonBase() + kBlueActive()
             + QStringLiteral("QPushButton { padding: 1px; }"));
         connect(btn, &QPushButton::clicked, this,
-                [this, i, customisable, stablePresets, preset](bool) {
-            if (!m_slice) {
-                return;
-            }
-            if (stablePresets) {
-                if (m_radioModel) {
-                    m_radioModel->selectRadioFilterPreset(m_slice->sliceId(), preset.id);
-                }
-                return;
-            }
-            const QVector<int>& live = effectiveFilterWidths();
-            if (i >= live.size()) {
-                return;
-            }
-            if (customisable && m_filterCustomLo[i] != INT_MIN) {
-                if (acceptsFilterEdges(m_filterCustomLo[i], m_filterCustomHi[i])) {
-                    m_slice->setFilterWidth(m_filterCustomLo[i], m_filterCustomHi[i]);
-                }
-            } else {
-                applyFilterPreset(live[i]);
-            }
-        });
+                [this, i](bool) { activateFilterPreset(i); });
 
         // Customise menu only for the operator's presets: with a
         // radio-declared set, `i` indexes the radio list while
@@ -3738,8 +3877,11 @@ void RxApplet::rebuildFilterButtons()
                 menu.addAction("Reset to Default", btn, [this, i] {
                     if (!m_slice) return;
                     const QVector<int> factory = defaultFilterWidths(m_slice->mode());
-                    if (i >= factory.size()) return;
-                    m_filterWidths[i] = factory[i];
+                    const int folded = m_slice->mode() == "RTTY"
+                        ? std::max<int>(0, m_filterWidths.size() - factory.size()) : 0;
+                    const int factoryIndex = std::max(0, i - folded);
+                    if (factoryIndex >= factory.size()) return;
+                    m_filterWidths[i] = factory[factoryIndex];
                     m_filterCustomLo[i] = INT_MIN;
                     m_filterCustomHi[i] = INT_MIN;
                     saveFilterPresets();

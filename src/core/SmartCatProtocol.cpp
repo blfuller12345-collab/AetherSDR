@@ -21,7 +21,8 @@ static constexpr int kRitMaxHz = 9999;
 //   00=LSB 01=USB 03=CWL 04=CWU(CW) 05=FM 06=AM 07=DIGU 09=DIGL
 //   10=SAM 11=NFM 12=DFM 20=FDV 30=RTTY 40=DSTR
 // SmartSDR 4.3 splits FDV into FDVU/FDVL (FlexLib v4.3.16 Slice.cs:799,825).
-// Both report ZZ 20, and the Kenwood digital code for their sideband.
+// Both report ZZ 20, and the Kenwood digital code for their sideband. So does
+// RAD2, FreeDV's RADE V2, which is upper sideband only.
 
 QString SmartCatProtocol::modeToKenwood(const QString& ssdrMode)
 {
@@ -39,6 +40,7 @@ QString SmartCatProtocol::modeToKenwood(const QString& ssdrMode)
     if (ssdrMode == "DIGU") return "9";
     if (ssdrMode == "FDV")  return "9";
     if (ssdrMode == "FDVU") return "9";
+    if (ssdrMode == "RAD2") return "9";
     return "2";
 }
 
@@ -58,6 +60,7 @@ QString SmartCatProtocol::modeToZZ(const QString& ssdrMode)
     if (ssdrMode == "FDV")  return "20";
     if (ssdrMode == "FDVU") return "20";
     if (ssdrMode == "FDVL") return "20";
+    if (ssdrMode == "RAD2") return "20";
     if (ssdrMode == "RTTY") return "30";
     if (ssdrMode == "DSTR") return "40";
     return "01";
@@ -101,7 +104,8 @@ QString SmartCatProtocol::freeDvModeFor(const QString& currentMode,
 {
     // ZZ 20 names FreeDV without a sideband. A slice already in a FreeDV mode
     // keeps it; otherwise use the token this radio's mode_list offers.
-    if (currentMode == "FDV" || currentMode == "FDVU" || currentMode == "FDVL")
+    if (currentMode == "FDV" || currentMode == "FDVU" || currentMode == "FDVL"
+        || currentMode == "RAD2")
         return currentMode;
     if (modeList.contains("FDV"))  return "FDV";
     if (modeList.contains("FDVU")) return "FDVU";
@@ -375,7 +379,7 @@ QString SmartCatProtocol::cmdMD(const QString& arg)
     QString mode = kenwoodToSSDR(arg[0]);
     // A FreeDV slice reports its sideband's digital code; the same code coming
     // back must not switch the slice out of FreeDV.
-    if (a->mode().startsWith("FDV") && modeToKenwood(a->mode()) == arg)
+    if ((a->mode().startsWith("FDV") || a->mode() == "RAD2") && modeToKenwood(a->mode()) == arg)
         mode = a->mode();
     a->setMode(mode);
     return {};
@@ -1118,8 +1122,8 @@ QString SmartCatProtocol::cmdZZNR(const QString& arg)
     if (arg.isEmpty())
         return QString("ZZNR%1;").arg(a->nrOn() ? 1 : 0);
     if (arg != "0" && arg != "1") return "?;";
-    // No radio-side NR (HL2, ANAN): ON is refused like any unsupported set.
-    if (arg == "1" && m_model && !m_model->radioSideNoiseReductionAvailable())
+    // No NR in this mode: ON is refused like any unsupported set.
+    if (arg == "1" && m_model && !m_model->radioSideNoiseReductionAvailable(a->mode()))
         return "?;";
     a->setNr(arg == "1");
     return {};
@@ -1264,8 +1268,8 @@ QString SmartCatProtocol::cmdNR(const QString& arg)
     if (arg.isEmpty())
         return QString("NR%1;").arg(a->nrOn() ? 1 : 0);
     if (arg != "0" && arg != "1" && arg != "2") return "?;";
-    if (arg != "0" && m_model && !m_model->radioSideNoiseReductionAvailable())
-        return "?;";   // no radio-side NR, as ZZNR
+    if (arg != "0" && m_model && !m_model->radioSideNoiseReductionAvailable(a->mode()))
+        return "?;";   // no NR in this mode, as ZZNR
     a->setNr(arg != "0");
     return {};
 }
@@ -1303,8 +1307,8 @@ QString SmartCatProtocol::cmdNT(const QString& arg)
     if (arg.isEmpty())
         return QString("NT%1;").arg(a->anfOn() ? 1 : 0);
     if (arg != "0" && arg != "1") return "?;";
-    if (arg == "1" && m_model && !m_model->radioSideAutoNotchAvailable())
-        return "?;";   // no auto notch on this radio
+    if (arg == "1" && m_model && !m_model->radioSideAutoNotchAvailable(a->mode()))
+        return "?;";   // no auto notch in this mode
     a->setAnf(arg == "1");
     return {};
 }

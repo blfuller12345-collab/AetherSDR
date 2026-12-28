@@ -92,6 +92,7 @@ struct ReceiveFilterMode {
 struct ReceiveFilterControl {
     SliceFrequencyControl::Authority authority{SliceFrequencyControl::Authority::Unknown};
     QList<ReceiveFilterMode> modes;
+    int rttyToneMarginHz{0};
 };
 // Supported host receive signal controls and their qualified mode family.
 // An absent record preserves existing radio-side capability semantics.
@@ -921,8 +922,10 @@ struct RadioCapabilities {
     // With hasSelectableMicInputs, the inputs when they are not the Flex connectors:
     // exactly these names, in order, with no accessory mix (an HL2 with the AK4951
     // codec: PC and the codec's MIC jack). Absent: MIC/BAL/LINE/ACC/PC.
+    // hasMicBoost: those inputs have a +20 dB mic boost (the Flex connectors do).
     struct MicInputSet {
         QStringList inputs;
+        bool hasMicBoost = false;
     };
     std::optional<MicInputSet> micInputSet;
 
@@ -1170,6 +1173,16 @@ struct RadioCapabilities {
     // action; meaningless unless hasWaveforms is also true.
     struct WaveformEnvControl {};
     std::optional<WaveformEnvControl> waveformEnvControl;
+    // The radio lets this client host a waveform in-process: it offers the
+    // waveform's mode in each slice's mode list and exchanges the slice's
+    // passband with the client (Flex Waveform API, `waveform create` from this
+    // connection). Engaged gates WaveformSessionRequest; maxSessions is how many
+    // the backend will hold open at once. Flex engages it on a LAN session only
+    // (a VPN to the radio's network counts): over SmartLink the radio sends no
+    // waveform data to the client, so LAN-only is by design (RADE V2 design doc
+    // §6 decision 11, §16 Q12).
+    struct WaveformHost { int maxSessions{1}; };
+    std::optional<WaveformHost> waveformHost;
     // The radio keeps its own list of NTP time sources that a client can list,
     // add, remove, enable and disable (Flex `ntp_sources …`, SmartSDR 4.3.16+ on
     // every platform, FLEX-6000 included). Engaged gates NtpSourceRequest and the
