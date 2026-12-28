@@ -107,6 +107,10 @@ ReceiveDispatch FlexBackend::requestWaveformSession(const WaveformSessionRequest
                 [this, name](int samples, bool synthesized) {
             emit waveformTxClock(name, samples, synthesized);
         });
+        connect(transport, &FlexWaveformTransport::txAudio, this,
+                [this, name](const QByteArray& stereo24k) {
+            emit waveformTxAudio(name, stereo24k);
+        });
         connect(transport, &FlexWaveformTransport::txStateChanged, this,
                 [this, name](FlexWaveformTransport::TxState state) {
             emit waveformSessionEvent({name, WaveformSessionEvent::Kind::TxStateChanged,

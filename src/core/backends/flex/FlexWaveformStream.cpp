@@ -3,6 +3,7 @@
 
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <map>
 
@@ -311,7 +312,18 @@ void FlexWaveformStream::readPending() {
         // subject to the X3 settle window: tx_stream_in is PTT-gated (T2), so
         // discarding its first second would eat the start of every over.
         if (d->txStreamId != 0 && hdr.streamId == d->txStreamId) {
-            emit txClockPacket(hdr.payloadBytes / 8);
+            const int pairs = hdr.payloadBytes / 8;
+            QByteArray audio(pairs * 2 * int(sizeof(float)), Qt::Uninitialized);
+            auto* out = reinterpret_cast<float*>(audio.data());
+            const char* in = data.constData() + hdr.payloadOffset;
+            for (int i = 0; i < pairs; ++i) {
+                const float v = beFloat(in + i * 8);
+                const float sample = std::isfinite(v) ? v : 0.0f;
+                out[2 * i] = sample;
+                out[2 * i + 1] = sample;
+            }
+            emit txAudioPacket(audio);
+            emit txClockPacket(pairs);
             continue;
         }
 

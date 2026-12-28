@@ -1560,6 +1560,9 @@ signals:
     void waveformSessionEvent(const AetherSDR::WaveformSessionEvent& event);
     void waveformRxBlock(const AetherSDR::WaveformRxBlock& block);
     void waveformTxClock(const QString& name, int samples, bool synthesized);
+    // While keyed: audio from the radio's own microphone input, native float32
+    // 24 kHz stereo. Silence when the radio's mic source is the PC.
+    void waveformTxAudio(const QString& name, const QByteArray& stereo24k);
     // ONE slice's raw IQ while setSliceIqTap() has it on: native float32 I,Q
     // pairs centred on the slice's pan centre, a signal above the centre at
     // positive frequency. For TCI IQ on a backend that demodulates in this

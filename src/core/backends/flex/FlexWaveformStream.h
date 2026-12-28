@@ -210,13 +210,15 @@ signals:
     // free-running transmit timebase anywhere in the system, so when the radio
     // stops delivering these, everything downstream stops with it.
     //
-    // Carries only a sample count, deliberately. The payload is not decoded
-    // because we do not use it: §10.6 T3 confirmed the stream is PTT-gated, and
-    // §10.9 D found it flowing but carrying silence with `mic_selection=PC`.
-    // Whether it can carry usable mic audio was never proven — so the design
-    // takes the CLOCK from here and the AUDIO from AudioEngine (§9), which
-    // makes that open question irrelevant rather than load-bearing.
+    // Carries only a sample count. With `mic_selection=PC` the payload is
+    // silence (§10.9 D) and the audio comes from AudioEngine (§9); with one of
+    // the radio's inputs selected it comes from txAudioPacket() below.
     void txClockPacket(int samples);
+
+    // The same packet's audio, for the radio's own microphone inputs (§16 Q16):
+    // native float32, 24 kHz, the first channel in both slots, the layout of
+    // AudioEngine::txRawPcmReady. Sent before its txClockPacket().
+    void txAudioPacket(const QByteArray& stereo24k);
 
 private:
     void readPending();

@@ -1631,6 +1631,12 @@ void MainWindow::wireRadioModel()
                      "when that program disconnects.")
                 : tr("RAD2 is available."), 15000);
         });
+        connect(m_radeV2.get(), &RadeV2Controller::radioMicrophoneSilent, this,
+                [this](const QString& input) {
+            statusBar()->showMessage(
+                tr("RAD2 heard nothing from the radio's %1 input. Check the mic, or set the mic "
+                   "source to PC to use the computer's.").arg(input), 15000);
+        });
         connect(m_radeV2.get(), &RadeV2Controller::overNotClocked, this, [this] {
             statusBar()->showMessage(
                 tr("RAD2 stopped transmitting: the radio isn't asking for audio. Another program "

@@ -23,7 +23,7 @@ On a FlexRadio, RADE V2 is a mode called **RAD2**, in the same list as USB and C
 - **A FlexRadio on your own network, or through a VPN to the radio's network.** RAD2 isn't offered over [SmartLink](./smartlink-setup.md), and it doesn't work through AetherSDR's [Tailscale Remote Access](./tailscale-remote-access.md) service inside the radio.
 - **A build with RADE support.** The Linux, macOS and Windows release builds include it.
 - **RADE V2 at the other station**, such as AetherSDR's RAD2 or FreeDV GUI 3.0 or later.
-- **A microphone on your computer** to transmit. RAD2 doesn't use a microphone plugged into the radio.
+- **A microphone** to transmit: on your computer with the mic source set to **PC**, or plugged into the radio with its input selected (new, not yet confirmed on the air).
 
 ## Using RADE
 
@@ -53,7 +53,7 @@ The first two select RAD2 only while **Auto** is on in **SpotHub → Display**. 
 
 To transmit in RAD2, make its slice the **TX slice**. If TX is on another slice, you transmit there in that slice's mode, while the RAD2 slice keeps receiving.
 
-RAD2 always transmits from the microphone selected in AetherSDR, even when the radio's mic source is set to another input. While the RAD2 slice is the TX slice, the mic level slider and level gauge in the P/CW applet are for that microphone, whatever the mic source. When TX is on another slice, they go back to the selected source. [AetherTX](./aetherial-audio.md) processing doesn't apply to RAD2, and the [voice keyer](./dvk-panel.md) isn't available while the TX slice is in RAD2.
+RAD2 transmits from the microphone selected in AetherSDR when the mic source is **PC**, and otherwise from the radio input it names. With **PC**, while the RAD2 slice is the TX slice, the mic level slider and level gauge in the P/CW applet are for that microphone. When TX is on another slice, they go back to the selected source. [AetherTX](./aetherial-audio.md) processing doesn't apply to RAD2, and the [voice keyer](./dvk-panel.md) isn't available while the TX slice is in RAD2.
 
 When you unkey, the transmitter stays on for a fraction of a second while the end of your over goes out. That doesn't happen if you release a PTT connected to the radio itself, or if an interlock or time-out stops the transmission: transmit then ends at once, without the end-of-over signal.
 

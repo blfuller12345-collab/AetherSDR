@@ -1650,6 +1650,7 @@ signals:
     void waveformSessionEvent(const AetherSDR::WaveformSessionEvent& event);
     void waveformRxBlock(const AetherSDR::WaveformRxBlock& block);
     void waveformTxClock(const QString& name, int samples, bool synthesized);
+    void waveformTxAudio(const QString& name, const QByteArray& stereo24k);
     // ONE slice's raw IQ, relayed from IRadioBackend::sliceIqFrameReady.
     void backendSliceIqFrameReady(int sliceId, const QByteArray& iqFloat32, int sampleRate);
 

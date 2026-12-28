@@ -106,6 +106,7 @@ private slots:
     void bindsBeforeRegisteringAndUdpPortIsLast();
     void wiresOnlyInboundStreamIds();
     void realClockDrivesTicksWhileKeyed();
+    void radioMicrophoneAudioIsPassedOnWhileKeyed();
     void tailIsEmittedAfterInboundStops();   // §7.1 T3 — the load-bearing one
     void tailIsNotDrivenByInbound();         // proves the above is real
     void tailTimeoutReleasesPtt();
@@ -200,6 +201,31 @@ void FlexWaveformTransportTest::realClockDrivesTicksWhileKeyed() {
         QCOMPARE(args.at(0).toInt(), 128);
         QCOMPARE(args.at(1).toBool(), false);
     }
+}
+
+void FlexWaveformTransportTest::radioMicrophoneAudioIsPassedOnWhileKeyed() {
+    FlexWaveformTransport t;
+    t.setCommandSink(makeSink(nullptr));
+    QVERIFY(t.start(testSpec(), 0));
+    const quint16 port = t.stream()->boundPort();
+    QByteArray packet = txClockDatagram(0);
+    for (int i = 0; i < 128; ++i) {
+        qToBigEndian(0.001f * float(i), packet.data() + 28 + i * 8);
+        qToBigEndian(9.0f, packet.data() + 28 + i * 8 + 4);  // the other channel is not used
+    }
+
+    QSignalSpy audio(&t, &FlexWaveformTransport::txAudio);
+    QSignalSpy ticks(&t, &FlexWaveformTransport::txClockTick);
+    t.beginTx();
+    QUdpSocket radio;
+    radio.writeDatagram(packet, QHostAddress::LocalHost, port);
+    QTRY_COMPARE(ticks.count(), 1);
+    QCOMPARE(audio.count(), 1);
+    const QByteArray bytes = audio.at(0).at(0).toByteArray();
+    QCOMPARE(bytes.size(), qsizetype(128 * 2 * sizeof(float)));
+    const auto* samples = reinterpret_cast<const float*>(bytes.constData());
+    QCOMPARE(samples[2 * 100], 0.1f);
+    QCOMPARE(samples[2 * 100 + 1], 0.1f);
 }
 
 void FlexWaveformTransportTest::tailIsEmittedAfterInboundStops() {

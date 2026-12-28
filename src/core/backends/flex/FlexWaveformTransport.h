@@ -139,6 +139,10 @@ signals:
     // during a synthesized tick there is no mic audio to consume.
     void txClockTick(int samples, bool synthesized);
 
+    // What the radio's selected microphone input picked up, while keyed. Layout
+    // as FlexWaveformStream::txAudioPacket().
+    void txAudio(const QByteArray& stereo24k);
+
     // The tail is out. **Only now is it safe to release PTT.**
     void readyToUnkey();
 

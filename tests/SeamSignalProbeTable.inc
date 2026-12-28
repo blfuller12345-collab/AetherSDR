@@ -69,6 +69,7 @@ AETHER_SEAM_PROBE(sliceAudioFrameReady);
 AETHER_SEAM_PROBE(waveformSessionEvent);
 AETHER_SEAM_PROBE(waveformRxBlock);
 AETHER_SEAM_PROBE(waveformTxClock);
+AETHER_SEAM_PROBE(waveformTxAudio);
 AETHER_SEAM_PROBE(sliceIqFrameReady);
 AETHER_SEAM_PROBE(panWideChanged);
 AETHER_SEAM_PROBE(panRangeChanged);

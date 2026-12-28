@@ -71,6 +71,10 @@ FlexWaveformTransport::FlexWaveformTransport(QObject* parent)
     // §7.1 T1 — the radio's packets ARE the transmit clock.
     connect(d->stream, &FlexWaveformStream::txClockPacket,
             this, &FlexWaveformTransport::onTxClockPacket);
+    connect(d->stream, &FlexWaveformStream::txAudioPacket, this,
+            [this](const QByteArray& stereo24k) {
+        if (d->txState == TxState::Voice) { emit txAudio(stereo24k); }
+    });
 
     d->drainTimer = new QTimer(this);
     d->drainTimer->setTimerType(Qt::PreciseTimer);

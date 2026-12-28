@@ -64,6 +64,12 @@ void RadioModel::wireBackendWaveformSessions()
             emit waveformTxClock(name, samples, synthesized);
         }
     });
+    connect(m_backend.get(), &IRadioBackend::waveformTxAudio, this,
+            [this, generation](const QString& name, const QByteArray& stereo24k) {
+        if (generation == m_backendReceiverGeneration) {
+            emit waveformTxAudio(name, stereo24k);
+        }
+    });
 }
 
 } // namespace AetherSDR

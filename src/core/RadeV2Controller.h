@@ -81,8 +81,11 @@ signals:
     void disengaged(int sliceId);
 
     // RAD2 took the PC mic for transmit, or gave it back. It has it only while
-    // its slice is the TX slice.
+    // its slice is the TX slice and the radio's mic source is the PC.
     void microphoneTaken(bool taken);
+
+    // An over used one of the radio's microphone inputs and it was silent.
+    void radioMicrophoneSilent(const QString& input);
 
     // False when the radio has sent this RAD2 slice no waveform data for a whole
     // receive window, and again after each further one; true when data arrives
@@ -98,6 +101,9 @@ private:
     void onSessionEvent(const WaveformSessionEvent& event);
     void request(WaveformSessionRequest::Action action, const QString& reason = {});
     void updateTxRouting();
+    bool radioMicrophoneSelected() const;
+    void updateMicrophone();
+    void reportRadioMicrophone();
     void checkReceiving();
     void checkTxClock();
     void leaveForeignRad2();
@@ -121,7 +127,12 @@ private:
     bool m_registered{false};
     bool m_elsewhere{false};  // another client provides RAD2; the session waits
     bool m_ownsTx{false};  // the RAD2 slice is the TX slice
+    bool m_micTaken{false};  // as last sent by microphoneTaken()
     bool m_txActive{false};
+    // This over's radio microphone input; empty when it uses the PC mic.
+    QString m_radioMicInput;
+    float m_radioMicPeak{0.0f};
+    int m_radioMicSamples{0};
     bool m_radioKeyed{false};  // the radio has reported TRANSMITTING for this over
     bool m_unkeyPending{false};
     // Fenced to the over whose tail is draining; see TransmitModel::PttRelease.
@@ -150,6 +161,7 @@ private:
     QMetaObject::Connection m_radioTxConn;
     QMetaObject::Connection m_sliceModeConn;
     QMetaObject::Connection m_sliceTxConn;
+    QMetaObject::Connection m_micSourceConn;
 };
 
 } // namespace AetherSDR

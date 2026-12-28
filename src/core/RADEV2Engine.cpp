@@ -462,7 +462,17 @@ void RADEV2Engine::beginTx() {
     qCDebug(lcRadeV2Codec) << "tx begin";
 }
 
+void RADEV2Engine::setRadioMicrophone(bool on) { m_radioMic = on; }
+
 void RADEV2Engine::feedTxAudio(const QByteArray& stereo24k) {
+    if (!m_radioMic) { queueSpeech(stereo24k); }
+}
+
+void RADEV2Engine::feedRadioMicAudio(const QByteArray& stereo24k) {
+    if (m_radioMic) { queueSpeech(stereo24k); }
+}
+
+void RADEV2Engine::queueSpeech(const QByteArray& stereo24k) {
     if (!m_rade || !m_speechEnc || !m_txActive || m_tailQueued) return;
     if (stereo24k.isEmpty()) return;
 
@@ -872,6 +882,9 @@ QString RADEV2Engine::versionString() { return {}; }
 void RADEV2Engine::onRxPassband(const std::vector<std::complex<float>>&) {}
 void RADEV2Engine::onTxClockTick(int, bool) {}
 void RADEV2Engine::feedTxAudio(const QByteArray&) {}
+void RADEV2Engine::feedRadioMicAudio(const QByteArray&) {}
+void RADEV2Engine::setRadioMicrophone(bool) {}
+void RADEV2Engine::queueSpeech(const QByteArray&) {}
 void RADEV2Engine::beginTx() {}
 void RADEV2Engine::endTx() { emit txTailQueued(); emit txTailComplete(); }
 void RADEV2Engine::cancelTx() { emit txTailQueued(); emit txTailComplete(); }

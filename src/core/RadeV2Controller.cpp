@@ -14,6 +14,8 @@
 #include <QRandomGenerator>
 #include <QThread>
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace AetherSDR {
@@ -75,6 +77,23 @@ RadeV2Controller::RadeV2Controller(RadioModel& radio, QObject* parent)
         RADEV2Engine* engine = m_engine;
         QMetaObject::invokeMethod(engine, [engine, samples, synthesized] {
             engine->onTxClockTick(samples, synthesized);
+        }, Qt::QueuedConnection);
+    });
+    connect(&m_radio, &RadioModel::waveformTxAudio, this,
+            [this](const QString& name, const QByteArray& stereo24k) {
+        if (!m_engine || name != m_waveformName || !m_txActive || m_unkeyPending
+            || m_radioMicInput.isEmpty()) {
+            return;
+        }
+        const auto* samples = reinterpret_cast<const float*>(stereo24k.constData());
+        const int frames = int(stereo24k.size() / qsizetype(2 * sizeof(float)));
+        for (int i = 0; i < frames; ++i) {
+            m_radioMicPeak = std::max(m_radioMicPeak, std::abs(samples[2 * i]));
+        }
+        m_radioMicSamples += frames;
+        RADEV2Engine* engine = m_engine;
+        QMetaObject::invokeMethod(engine, [engine, stereo24k] {
+            engine->feedRadioMicAudio(stereo24k);
         }, Qt::QueuedConnection);
     });
 }
@@ -338,6 +357,8 @@ void RadeV2Controller::activate(int sliceId)
 
     m_sliceTxConn = connect(slice, &SliceModel::txSliceChanged, this,
                             &RadeV2Controller::updateTxRouting);
+    m_micSourceConn = connect(&m_radio.transmitModel(), &TransmitModel::micStateChanged, this,
+                              &RadeV2Controller::updateMicrophone);
     updateTxRouting();
 
     // Layer 3: MOX edges and PTT intent. Keying takes media authority from
@@ -462,12 +483,12 @@ void RadeV2Controller::updateTxRouting()
         // The raw-mic tap: on, AudioEngine emits txRawPcmReady and skips the voice
         // path, which is all V2 wants and nothing any other slice can use.
         if (m_audio) { m_audio->setRadeMode(false); }
-        emit microphoneTaken(false);
+        updateMicrophone();
         return;
     }
 
     if (m_audio) { m_audio->setRadeMode(true); }
-    emit microphoneTaken(true);
+    updateMicrophone();
     // §7.1 T3: after the operator unkeys, the ~120 ms end-of-over tail still
     // has to go out, so the unkey is intercepted, the tail is clocked out, and
     // only ReadyToUnkey releases the transmitter.
@@ -500,6 +521,34 @@ bool RadeV2Controller::tuning() const
     return tx.isTuning() || tx.atuStatus() == ATUStatus::InProgress;
 }
 
+// The operator's mic source decides: PC is the computer's microphone, anything
+// else an input on the radio, which arrives with the transmit clock.
+bool RadeV2Controller::radioMicrophoneSelected() const
+{
+    const QString source = m_radio.transmitModel().micSelection();
+    return !source.isEmpty() && source.compare(QLatin1String("PC"), Qt::CaseInsensitive) != 0;
+}
+
+void RadeV2Controller::updateMicrophone()
+{
+    const bool taken = m_ownsTx && !radioMicrophoneSelected();
+    if (std::exchange(m_micTaken, taken) != taken) { emit microphoneTaken(taken); }
+}
+
+// The level says whether this radio puts its microphone on the stream at all.
+void RadeV2Controller::reportRadioMicrophone()
+{
+    const QString input = std::exchange(m_radioMicInput, {});
+    if (input.isEmpty()) { return; }
+    qCInfo(lcRade) << "RAD2 over from the radio's" << input << "input:" << m_radioMicSamples
+                   << "samples, peak" << m_radioMicPeak;
+    constexpr int kEnoughSamples = 24000;  // a second: shorter overs prove nothing
+    constexpr float kSilentPeak = 1e-4f;
+    if (m_radioMicSamples >= kEnoughSamples && m_radioMicPeak < kSilentPeak) {
+        emit radioMicrophoneSilent(input);
+    }
+}
+
 void RadeV2Controller::beginOver()
 {
     if (!m_engine || !m_ownsTx) { return; }
@@ -512,9 +561,17 @@ void RadeV2Controller::beginOver()
     m_pttRelease = {};  // the previous over's, if this one cut its tail short
     request(WaveformSessionRequest::Action::BeginTx);
     if (m_producer) { setRawMicrophoneContext(m_radio.captureTxMedia(*m_producer)); }
+    reportRadioMicrophone();  // an over that was keyed again during its tail
+    const bool radioMic = radioMicrophoneSelected();
+    m_radioMicInput = radioMic ? m_radio.transmitModel().micSelection() : QString();
+    m_radioMicPeak = 0.0f;
+    m_radioMicSamples = 0;
     // flush() is terminal inside the codec, so a new over resets it (§7.1 T9).
     RADEV2Engine* engine = m_engine;
-    QMetaObject::invokeMethod(engine, [engine] { engine->beginTx(); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(engine, [engine, radioMic] {
+        engine->setRadioMicrophone(radioMic);
+        engine->beginTx();
+    }, Qt::QueuedConnection);
 }
 
 // Only for a release that came through the PTT-off hook, which is the ordinary end
@@ -538,6 +595,7 @@ void RadeV2Controller::onReadyToUnkey()
     m_unkeyDeadline.stop();
     m_unkeyPending = false;
     m_txActive = false;
+    reportRadioMicrophone();
     setRawMicrophoneContext({});
     // The captured release is fenced to the over whose tail just drained, so it
     // does nothing if that over was superseded or already stopped. Never a bare
@@ -554,6 +612,7 @@ void RadeV2Controller::onReadyToUnkey()
 void RadeV2Controller::cancelOver(const QString& reason)
 {
     m_txActive = false;  // first: the release below reports transmit off again
+    reportRadioMicrophone();
     setRawMicrophoneContext({});
     request(WaveformSessionRequest::Action::CancelTx, reason);
     onReadyToUnkey();  // no-op if the host answered the cancel; covers a closed session
@@ -602,6 +661,7 @@ void RadeV2Controller::deactivate()
     disconnect(m_radioTxConn);
     disconnect(m_sliceModeConn);
     disconnect(m_sliceTxConn);
+    disconnect(m_micSourceConn);
     if (m_sliceId >= 0) { emit disengaged(m_sliceId); }
     m_sliceId = -1;
 
@@ -615,8 +675,9 @@ void RadeV2Controller::deactivate()
         // otherwise leave the transmitter keyed with nothing left to release it.
         cancelOver(QStringLiteral("RAD2 ended"));
     }
-    const bool hadMicrophone = std::exchange(m_ownsTx, false);
+    m_ownsTx = false;
     m_txActive = false;
+    reportRadioMicrophone();
     m_producer.reset();
 
     if (m_audio) {
@@ -624,7 +685,7 @@ void RadeV2Controller::deactivate()
         m_audio->setRadeMode(false);
         if (m_engine) { disconnect(m_audio, &AudioEngine::txRawPcmReady, m_engine, nullptr); }
     }
-    if (hadMicrophone) { emit microphoneTaken(false); }
+    updateMicrophone();
 
     // The registration deliberately survives. Leaving RAD2 must not stop RAD2
     // being offered, or the operator could never switch back; only teardown()

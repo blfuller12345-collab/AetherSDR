@@ -146,6 +146,11 @@ public slots:
     // blocker.
     void feedTxAudio(const QByteArray& stereo24k);
 
+    // The radio's own microphone input, in the same layout. An over uses one
+    // source, chosen before its beginTx(); audio from the other is ignored.
+    void feedRadioMicAudio(const QByteArray& stereo24k);
+    void setRadioMicrophone(bool on);
+
     // ─── TX lifecycle ──────────────────────────────────────────────────────
     void beginTx();
 
@@ -239,6 +244,7 @@ private:
     static void onTextRx(void* rt, const char* text, int length, void* state);
 
     void resetRxText();
+    void queueSpeech(const QByteArray& stereo24k);
     void encodePendingFeatures(bool drain);
     void queueModem(const float* modem8k, int count);
     void serveTick(int samples);
@@ -268,6 +274,7 @@ private:
     std::vector<float>  m_txOut24k;
 
     bool m_txActive   = false;
+    bool m_radioMic   = false;  // this over's audio is the radio's microphone
     bool m_txStarted  = false;      // the lead is built and the signal is going out
     int  m_txLeadTicks = 0;         // ticks held since the first frame was queued
     int  m_txHoleSamples = 0;       // silence still to send where the queue ran dry

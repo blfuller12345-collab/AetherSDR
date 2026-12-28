@@ -162,6 +162,7 @@ struct Bench {
         radio.automationApplySliceFixture(0, QStringLiteral("A"));
         radio.automationApplySliceFixture(1, QStringLiteral("B"));
         backend->connected = true;
+        radio.transmitModel().setMicSelection(QStringLiteral("PC"));
         setTxSlice(0);
         controller = std::make_unique<RadeV2Controller>(radio);
         controller->setAudioEngine(&audio);
@@ -579,6 +580,34 @@ private slots:
         b.controller->activate(0);
         b.controller->deactivate();
         QCOMPARE(taken.count(), 3);
+    }
+
+    // With one of the radio's inputs selected, the over is that input's audio, and
+    // the PC microphone is left alone.
+    void aRadioMicrophoneIsUsedWhenSelected()
+    {
+        Bench b;
+        QSignalSpy taken(b.controller.get(), &RadeV2Controller::microphoneTaken);
+        QSignalSpy silent(b.controller.get(), &RadeV2Controller::radioMicrophoneSilent);
+        b.radio.transmitModel().setMicSelection(QStringLiteral("MIC"));
+        QCOMPARE(taken.count(), 1);
+        QCOMPARE(taken.at(0).at(0).toBool(), false);
+
+        const auto over = [&b](float level) {
+            b.key();
+            const std::vector<float> block(256, level);
+            const QByteArray bytes(reinterpret_cast<const char*>(block.data()),
+                                   qsizetype(block.size() * sizeof(float)));
+            for (int i = 0; i < 200; ++i) { emit b.backend->waveformTxAudio(b.backend->opened, bytes); }
+            b.controller->deactivate();
+        };
+        over(0.0f);
+        QCOMPARE(silent.count(), 1);
+        QCOMPARE(silent.at(0).at(0).toString(), QStringLiteral("MIC"));
+        b.radio.transmitModel().setMox(false);
+        b.controller->activate(0);
+        over(0.2f);
+        QCOMPARE(silent.count(), 1);
     }
 
     // The radio applies `waveform set` and `remove` to the first waveform with the name.
