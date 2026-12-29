@@ -3,6 +3,7 @@
 #include <QString>
 
 #include <cstdint>
+#include <optional>
 
 class QJsonObject;
 
@@ -17,6 +18,11 @@ public:
     static void setWakeOnConnect(bool enabled);
     static bool standbyOnDisconnect();
     static void setStandbyOnDisconnect(bool enabled);
+
+    // Voice from the radio's own microphone also while PC Audio is on. Empty
+    // until the operator picks a mic source.
+    static std::optional<bool> radioMicForVoice();
+    static void setRadioMicForVoice(bool enabled);
 
     // Normalize a user-entered IP literal or hostname, or return empty if invalid.
     static QString normalizeHost(const QString& host);

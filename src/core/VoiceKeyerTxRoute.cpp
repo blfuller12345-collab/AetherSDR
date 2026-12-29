@@ -28,6 +28,11 @@ QString VoiceKeyerTxRoute::startRefusal() const
     }
     if (m_radio.transmitModel().isTransmitting())
         return QStringLiteral("The radio is already transmitting.");
+    if (m_radio.backendCapabilities().radioMicReplacesSeamAudio(
+            m_radio.transmitModel().micSelection())) {
+        return QStringLiteral("The radio is using its own microphone. Set the mic source in "
+                              "P/CW to PC to transmit a recording.");
+    }
     // In a voice mode DAX TX mode is only on while another generated source
     // (TCI, WSPR, AetherModem) owns the transmit audio.
     if (m_audio->isDaxTxMode())

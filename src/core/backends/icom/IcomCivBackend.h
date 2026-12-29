@@ -679,6 +679,13 @@ private:
     QString m_lastModInputWarning;
     void checkModInput();
     void publishPhoneModulationLevel();
+    // Whether PC Audio is for listening only: the operator's choice, or else
+    // what the radio was found on.
+    [[nodiscard]] bool radioMicWanted() const;
+    bool m_radioMicFound = false;
+    void publishMicSelection();
+    [[nodiscard]] ReceiveDispatch selectMicInput(const QString& input);
+    void writeDataOffModInput(std::uint8_t value);
 
     std::int64_t m_scopeCentreHz = 0;
     std::int64_t m_scopeSpanHz = 0;

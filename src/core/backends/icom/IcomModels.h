@@ -65,6 +65,9 @@ struct ModulationProfile {
     std::uint8_t micValue = 0;
     std::span<const ModulationInputChoice> choices;
     bool phoneLevelFollowsNetworkInput = false;
+    // The operator may pick the radio's own microphone for voice while the
+    // receive audio stays on the computer.
+    bool offersRadioMic = false;
 };
 
 enum class FmRepeaterDialect : std::uint8_t {

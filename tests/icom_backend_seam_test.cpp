@@ -1317,6 +1317,100 @@ void testPcAudioRestoresUsb()
     check(writesTo(off, 119).empty(), "PC Audio never writes DATA MOD");
 }
 
+// IC-9700: the mic source picks DATA OFF MOD, and PC Audio is for listening
+// only while the radio's own microphone is chosen.
+void testIc9700MicSource()
+{
+    const auto writesTo = [](const std::vector<CivFrame>& frames, int item) {
+        std::vector<int> values;
+        for (const CivFrame& f : frames) {
+            if (f.cmd == cmd::kSetting && f.hasSub && f.sub == settingSub::kMenu
+                && f.data.size() == 3
+                && decodeBcdByte(f.data[0]) * 100 + decodeBcdByte(f.data[1]) == item) {
+                values.push_back(f.data[2]);
+            }
+        }
+        return values;
+    };
+    const auto dataOff = [](std::uint8_t value) {
+        return frame(cmd::kSetting, settingSub::kMenu,
+                     {encodeBcdByte(1), encodeBcdByte(15), value});
+    };
+    using Field = TransmitControlRequest::Field;
+    const auto pick = [](IcomCivBackend& backend, const char* source) {
+        return backend.requestTransmitControl({Field::MicInput, QString::fromLatin1(source)});
+    };
+    const auto pcAudio = [](IcomCivBackend& backend, const char* verb, bool on) {
+        backend.invokeExtension(QStringLiteral("icom"), QString::fromLatin1(verb), 0, on);
+    };
+    IcomSettings::reset();
+    IcomCivBackend backend;
+    QString shown;
+    int warnings = 0;
+    QObject::connect(&backend, &IRadioBackend::transmitChanged, &backend,
+                     [&shown](const TransmitDelta& d) {
+        if (d.micSelection) { shown = *d.micSelection; }
+    });
+    QObject::connect(&backend, &IRadioBackend::configurationWarning, &backend,
+                     [&warnings] { ++warnings; });
+    Access::prepare(backend, "IC-9700");
+    const RadioCapabilities caps = backend.capabilities();
+    check(caps.hasSelectableMicInputs && caps.micInputSet
+              && caps.micInputSet->inputs == QStringList({QStringLiteral("PC"), QStringLiteral("MIC")}),
+          "IC-9700 offers PC and MIC");
+
+    // Found on its own microphone with PC Audio on: shown, nothing written.
+    Access::forget(backend);
+    pcAudio(backend, "audio.pc.state", true);
+    Access::deliver(backend, dataOff(0x00));
+    check(shown == QLatin1String("MIC") && warnings == 0
+              && writesTo(Access::issued(backend), 115).empty(),
+          "the radio's own microphone is shown, without a write or a warning");
+
+    Access::forget(backend);
+    check(pick(backend, "PC") == ReceiveDispatch::Dispatched
+              && writesTo(Access::issued(backend), 115) == std::vector<int>{0x05},
+          "PC writes LAN");
+    Access::deliver(backend, dataOff(0x05));
+    check(shown == QLatin1String("PC"), "the readback shows PC");
+
+    Access::forget(backend);
+    check(pick(backend, "MIC") == ReceiveDispatch::Dispatched
+              && writesTo(Access::issued(backend), 115) == std::vector<int>{0x00}
+              && writesTo(Access::issued(backend), 116).empty(),
+          "MIC writes MIC, and never DATA MOD");
+    Access::deliver(backend, dataOff(0x00));
+
+    // PC Audio off and on again keeps the radio's microphone.
+    Access::forget(backend);
+    pcAudio(backend, "audio.pc", false);
+    Access::deliver(backend, dataOff(0x00));
+    pcAudio(backend, "audio.pc", true);
+    const auto toggled = writesTo(Access::issued(backend), 115);
+    check(!toggled.empty() && std::ranges::none_of(toggled, [](int v) { return v == 0x05; }),
+          "PC Audio never takes the voice input from the chosen microphone");
+    Access::deliver(backend, dataOff(0x00));
+
+    // PC with PC Audio off waits for PC Audio.
+    pcAudio(backend, "audio.pc", false);
+    Access::forget(backend);
+    warnings = 0;
+    static_cast<void>(pick(backend, "PC"));
+    check(writesTo(Access::issued(backend), 115).empty() && warnings == 1,
+          "PC with PC Audio off writes nothing and says why");
+    pcAudio(backend, "audio.pc", true);
+    check(writesTo(Access::issued(backend), 115) == std::vector<int>{0x05},
+          "PC Audio then selects LAN");
+
+    check(pick(backend, "LINE") == ReceiveDispatch::Unsupported, "an unknown input is refused");
+    IcomCivBackend other;
+    Access::prepare(other, "IC-705");
+    check(!other.capabilities().hasSelectableMicInputs
+              && pick(other, "MIC") == ReceiveDispatch::Unsupported,
+          "other models keep PC Audio as the only switch");
+    IcomSettings::reset();
+}
+
 // Mode, DATA and slot travel together in one 26 00 write.
 void testCompoundModeWrite()
 {
@@ -4538,6 +4632,7 @@ int main(int argc, char** argv)
     testTunePowerAppliesLive();
     testWfmRefusesTransmit();
     testPcAudioRestoresUsb();
+    testIc9700MicSource();
     testCompoundModeWrite();
     testPassbandDecomposition();
     testPanIntents();

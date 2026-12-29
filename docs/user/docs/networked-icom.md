@@ -125,6 +125,13 @@ The **PC Audio** toggle chooses the radio's DATA OFF modulation input: **WLAN** 
 
 With PC Audio off, the Aetherial Audio TX controls are replaced by a note that names the fix.
 
+**On the IC-9700, choose the microphone separately.** The **Mic source** menu in the **P/CW** applet offers:
+
+- **PC**: the computer's microphone. The radio's DATA OFF modulation input is set to **LAN**. It needs **PC Audio** on.
+- **MIC**: the microphone plugged into the radio. **PC Audio** then only decides whether you hear the radio on this computer.
+
+The menu shows what the radio reports, so at connect nothing is changed, and AetherSDR remembers your choice when you turn PC Audio off and on. The mic level slider sets the level of the input in use. While **MIC** is selected, the computer's voice keyer and recordings are refused in voice modes, because the radio would transmit its own microphone instead. Data modes are not affected: they use the DATA MOD setting.
+
 ### FT8, WSPR and other digital modes
 
 WSJT-X and similar programs work through the [TCI Server](./tci-server.md): FT8 decoding and PSK Reporter spotting, and WSPR transmit (proven on air from an IC-7300MK2). The built-in AX.25 modem can transmit on an Icom too. DAX is not available on an Icom.

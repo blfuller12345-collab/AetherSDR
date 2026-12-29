@@ -938,6 +938,15 @@ struct RadioCapabilities {
     };
     std::optional<MicInputSet> micInputSet;
 
+    // The radio modulates and can take voice from its own microphone or over the
+    // seam (IC-9700), and its own is selected: nothing the computer sends is
+    // transmitted in a voice mode.
+    [[nodiscard]] bool radioMicReplacesSeamAudio(QStringView micSelection) const
+    {
+        return takesTxAudioOverSeam && !hostModulates && hasSelectableMicInputs
+            && micSelection != u"PC";
+    }
+
     // Whether the radio implements the downward-expander control surfaced as
     // DEXP in the Phone applet. This is deliberately narrower than
     // hasRadioSideDsp: receive-side DSP does not imply a TX compander command.

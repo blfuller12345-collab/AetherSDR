@@ -107,6 +107,19 @@ void IcomSettings::setStandbyOnDisconnect(bool enabled)
     writeObj(object);
 }
 
+std::optional<bool> IcomSettings::radioMicForVoice()
+{
+    const QJsonValue value = readObj().value(QStringLiteral("radioMicForVoice"));
+    return value.isBool() ? std::optional<bool>(value.toBool()) : std::nullopt;
+}
+
+void IcomSettings::setRadioMicForVoice(bool enabled)
+{
+    QJsonObject object = readObj();
+    object.insert(QStringLiteral("radioMicForVoice"), enabled);
+    writeObj(object);
+}
+
 QString IcomSettings::username()
 {
     const QString stored = readObj().value(QLatin1String(kFieldUsername)).toString();

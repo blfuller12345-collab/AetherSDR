@@ -125,6 +125,10 @@ bool RxPlaybackTransmitter::start(const QByteArray& pcm, SliceModel* slice,
     if (!m_radio->isConnected()) return refuse(tr("no radio is connected"));
     if (!m_radio->backendCapabilities().canTransmit)
         return refuse(tr("this radio cannot transmit"));
+    if (m_radio->backendCapabilities().radioMicReplacesSeamAudio(
+            m_radio->transmitModel().micSelection())) {
+        return refuse(tr("the radio is using its own microphone; set the mic source in P/CW to PC"));
+    }
     if (!input.valid())      return refuse(tr("the transmit request is not valid"));
     if (pcm.size() < kFrameBytes) return refuse(tr("the recording is empty"));
 
