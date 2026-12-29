@@ -112,6 +112,7 @@ private:
     void reportRadioMicrophone();
     void checkReceiving();
     void checkTxClock();
+    void watchTxClock();
     void leaveForeignRad2();
     void beginOver();
     void holdUnkey();

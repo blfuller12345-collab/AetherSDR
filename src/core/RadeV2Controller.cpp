@@ -12,10 +12,12 @@
 #include "models/SliceModel.h"
 
 #include <QRandomGenerator>
+#include <QSemaphore>
 #include <QThread>
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <utility>
 
 namespace AetherSDR {
@@ -401,11 +403,7 @@ void RadeV2Controller::activate(int sliceId)
         if (!m_txActive) { return; }
         if (state == QLatin1String("TRANSMITTING")) {
             m_radioKeyed = true;
-            if (!m_txClockWatch.isActive()) {
-                m_txClockSeen = false;
-                m_txClockMisses = 0;
-                m_txClockWatch.start();
-            }
+            if (!m_txClockWatch.isActive()) { watchTxClock(); }
         } else if (m_radioKeyed && state == QLatin1String("UNKEY_REQUESTED")) {
             // Before TRANSMITTING, the report belongs to the previous over.
             cancelOver(QStringLiteral("the radio is unkeying"));
@@ -454,12 +452,23 @@ void RadeV2Controller::checkReceiving()
     emit receivingData(false);
 }
 
+void RadeV2Controller::watchTxClock()
+{
+    m_txClockSeen = false;
+    m_txClockMisses = 0;
+    m_txClockWatch.start();
+}
+
 // The radio sends transmit audio requests only to the client it takes for RAD2's
 // provider. Without them the carrier is up with nothing on it.
 void RadeV2Controller::checkTxClock()
 {
-    if (!m_txActive || m_unkeyPending || tuning()) {
+    if (!m_txActive || m_unkeyPending) {
         m_txClockWatch.stop();
+        return;
+    }
+    if (tuning()) {
+        m_txClockMisses = 0;
         return;
     }
     if (std::exchange(m_txClockSeen, false)) {
@@ -565,8 +574,13 @@ void RadeV2Controller::beginOver()
 {
     if (!m_engine || !m_ownsTx) { return; }
     if (m_txActive && !m_unkeyPending) { return; }
-    // Keyed again during the tail, the radio never left TRANSMITTING.
-    if (!m_txActive) { m_radioKeyed = false; }
+    // Keyed again during the tail, the radio never left TRANSMITTING, so it will not
+    // report it again.
+    if (!m_txActive) {
+        m_radioKeyed = false;
+    } else if (m_radioKeyed) {
+        watchTxClock();
+    }
     m_txActive = true;
     m_unkeyPending = false;
     m_unkeyDeadline.stop();
@@ -685,13 +699,13 @@ void RadeV2Controller::deactivate()
     disconnect(m_moxConn);
     disconnect(m_interlockConn);
     disconnect(m_txInhibitConn);
-    if (m_unkeyPending) {
-        // Leaving RAD2 with the unkey held (a mode change, a disconnect) would
-        // otherwise leave the transmitter keyed with nothing left to release it.
+    const bool wasKeyed = m_txActive;
+    if (m_txActive || m_unkeyPending) {
+        // Leaving RAD2 mid-over (a mode change, a disconnect) would otherwise leave
+        // the host answering the radio, and a held unkey with nothing to release it.
         cancelOver(QStringLiteral("RAD2 ended"));
     }
     m_ownsTx = false;
-    m_txActive = false;
     reportRadioMicrophone();
     m_producer.reset();
 
@@ -707,7 +721,17 @@ void RadeV2Controller::deactivate()
     // unregisters.
     if (m_engine) {
         disconnect(m_engine, nullptr, this, nullptr);
-        QMetaObject::invokeMethod(m_engine, &RADEV2Engine::stop, Qt::BlockingQueuedConnection);
+        auto stopped = std::make_shared<QSemaphore>();
+        QMetaObject::invokeMethod(m_engine, [engine = m_engine, stopped] {
+            engine->stop();
+            stopped->release();
+        }, Qt::QueuedConnection);
+        // This wait stops every timer that could unkey, so a stalled codec must not
+        // start it with the transmitter up.
+        if (!stopped->tryAcquire(1, kUnkeyDeadlineMs)) {
+            if (wasKeyed) { m_radio.cancelLocalTransmit(); }
+            stopped->acquire();
+        }
         if (m_thread) {
             m_thread->quit();
             m_thread->wait(2000);
