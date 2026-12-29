@@ -6976,6 +6976,25 @@ target_include_directories(rad2_profile_switcher_test PRIVATE src)
 target_link_libraries(rad2_profile_switcher_test PRIVATE Qt6::Core)
 add_test(NAME rad2_profile_switcher_test COMMAND rad2_profile_switcher_test)
 
+# What each radio comes back with after a switch, and the wait for a radio
+# that is still starting up.
+add_executable(radio_setup_memory_test
+    tests/radio_setup_memory_test.cpp
+    src/gui/RadioSetupMemory.cpp
+)
+target_include_directories(radio_setup_memory_test PRIVATE src src/gui)
+target_link_libraries(radio_setup_memory_test PRIVATE Qt6::Core)
+add_test(NAME radio_setup_memory_test COMMAND radio_setup_memory_test)
+
+# Which memory each button in the MEM applet recalls.
+add_executable(memory_button_layout_test
+    tests/memory_button_layout_test.cpp
+    src/gui/MemoryButtonLayout.cpp
+)
+target_include_directories(memory_button_layout_test PRIVATE src src/gui)
+target_link_libraries(memory_button_layout_test PRIVATE Qt6::Core)
+add_test(NAME memory_button_layout_test COMMAND memory_button_layout_test)
+
 # SpotHub's newest-spot-follows-the-viewport decision (#4889), header-only
 # and dependency-free by design so it's testable without DxClusterDialog's
 # full client/model dependency graph.
@@ -11388,6 +11407,8 @@ add_executable(stored_control_dialogs_test
     src/gui/ProfileManagerDialog.cpp
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     src/gui/MemoryDialog.cpp
+    src/gui/MemoryButtonLayout.cpp
+    src/gui/MemoryButtonStore.cpp
     src/gui/MemoryCommands.cpp
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_canon_message_box>

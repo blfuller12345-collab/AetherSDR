@@ -56,6 +56,7 @@ With **Profiles → Restore Last Session on Startup** ticked, AetherSDR asks the
 - The first launch with the option on starts as the radio restores it by itself; the profile exists from the first quit on.
 - After the load, the Profiles menu checks `ASDR Last Session` instead of the profile you loaded by hand. Your own profiles are left alone.
 - With Auto-Save on, changes made after the load go to `ASDR Last Session`, not to the profile you loaded earlier.
+- When you switch to another radio and back, the FlexRadio loads the global profile you last loaded by hand instead, and each radio reopens the workspace it was last using.
 - Untick the option to stop saving and loading it. Delete `ASDR Last Session` in the Profile Manager if you no longer want it.
 
 ## Using the Profile Manager

@@ -517,6 +517,8 @@ void MainWindow::performRadioSwitch(const QJsonObject& target)
         return;
     }
     if (m_radioModel.isConnected()) { m_previousRadioTarget = m_activeRadioTarget; }
+    rememberRadioSetup(false);
+    m_radioSwitchStartedMs = QDateTime::currentMSecsSinceEpoch();
     m_pendingRadioTarget = target;
     m_failedRadioTarget = {};
     const quint64 generation = m_radioChoiceGeneration;
@@ -534,13 +536,15 @@ void MainWindow::performRadioSwitch(const QJsonObject& target)
     if (!m_radioModel.isConnected()) {
         QTimer::singleShot(0, this, [this, generation] { continueRadioSwitch(generation); });
     }
+    publishSelectedRadio();
     scheduleRadioTabRefresh();
 }
 
 void MainWindow::continueRadioSwitch(quint64 generation)
 {
     if (generation != m_radioChoiceGeneration || m_pendingRadioTarget.isEmpty()
-        || m_radioModel.isConnected() || m_radioDisconnectPending || m_radioSwitchPhase == QLatin1String("connecting")) { return; }
+        || m_radioModel.isConnected() || m_radioDisconnectPending || m_radioSwitchPhase == QLatin1String("connecting")
+        || m_radioSwitchPhase == QLatin1String("waiting")) { return; }
     m_radioSwitchPhase = QStringLiteral("connecting");
     m_pendingWanRadio = {};
     m_connPanel->connectTarget(m_pendingRadioTarget);
@@ -694,9 +698,12 @@ void MainWindow::armRadioSwitchTimeout()
     if (m_pendingRadioTarget.isEmpty()) { return; }
     m_radioSwitchPhase = QStringLiteral("connecting");
     const quint64 generation = m_radioChoiceGeneration;
-    QTimer::singleShot(20000, this, [this, generation] {
-        if (generation == m_radioChoiceGeneration && !m_pendingRadioTarget.isEmpty()
-            && m_radioSwitchPhase == QLatin1String("connecting")) { failRadioSwitch(tr("The radio did not finish connecting.")); }
+    const quint64 attempt = ++m_radioSwitchAttempt;
+    QTimer::singleShot(20000, this, [this, generation, attempt] {
+        if (generation != m_radioChoiceGeneration || attempt != m_radioSwitchAttempt || m_pendingRadioTarget.isEmpty()
+            || m_radioSwitchPhase != QLatin1String("connecting")) { return; }
+        const QString reason = tr("The radio did not finish connecting.");
+        if (!retryRadioWhileStarting(reason)) { failRadioSwitch(reason); }
     });
 }
 
@@ -854,7 +861,9 @@ void MainWindow::wireDiscovery()
     m_connPanel->setTransmittingProbe([this] { return m_radioModel.transmitModel().isTransmitting(); });
     connect(m_connPanel, &ConnectionPanel::explicitConnectionRequested, this, &MainWindow::beginExplicitRadioChoice);
     connect(m_connPanel, &ConnectionPanel::connectionTargetRequested, this, &MainWindow::requestRadioTarget);
-    connect(m_connPanel, &ConnectionPanel::connectionAttemptFailed, this, &MainWindow::failRadioSwitch);
+    connect(m_connPanel, &ConnectionPanel::connectionAttemptFailed, this, [this](const QString& reason) {
+        if (!retryRadioWhileStarting(reason)) { failRadioSwitch(reason); }
+    });
     connect(m_connPanel, &ConnectionPanel::workspaceChanged, this, &MainWindow::scheduleRadioTabRefresh);
     connect(m_connPanel, &ConnectionPanel::radioAvailabilityChanged, this, &MainWindow::scheduleRadioTabRefresh);
     connect(m_connPanel, &ConnectionPanel::tabVisibilityRequested, this, [this](const QString& id, bool visible) {
@@ -950,7 +959,9 @@ void MainWindow::wireDiscovery()
                          supersededTarget.value("name").toString()), 8000);
             }
             hideConnectionDialog();
+            restoreRadioSetup(pendingMatches);
         } else {
+            radioSetupDisconnected();
             m_radioDisconnectPending = false;
             if (m_afterRadioDisconnect) {
                 auto next = std::move(m_afterRadioDisconnect);

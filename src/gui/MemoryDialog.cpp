@@ -5,6 +5,7 @@
 #include "CanonTableStyle.h"
 #include "FramelessResizer.h"
 #include "MemoryFilterPolicy.h"
+#include "MemoryButtonStore.h"
 #include "MemoryCommands.h"
 #include "core/MemoryCsvCompat.h"
 #include "core/MemoryFieldValues.h"
@@ -356,6 +357,9 @@ static const QStringList COLUMNS = {
     "Squelch", "Squelch Level", "RX Filter Low", "RX Filter High",
     "RTTY Mark", "RTTY Shift", "DIGL Offset", "DIGU Offset"
 };
+// The Button checkbox: whether the memory is one of the memory buttons. Not a
+// field of the memory, so it follows the fields; it is shown first.
+static const int kButtonColumn = COLUMNS.size();
 
 MemoryDialog::MemoryDialog(RadioModel* model, QWidget* parent)
     : CanonWindow(QStringLiteral("Memory Channels"), parent, Kind::Workspace),
@@ -409,8 +413,11 @@ MemoryDialog::MemoryDialog(RadioModel* model, QWidget* parent)
     });
 
     // ── Table ─────────────────────────────────────────────────────────────
-    m_table = new QTableWidget(0, COLUMNS.size());
-    m_table->setHorizontalHeaderLabels(COLUMNS);
+    m_table = new QTableWidget(0, COLUMNS.size() + 1);
+    m_table->setHorizontalHeaderLabels(COLUMNS + QStringList{QStringLiteral("Button")});
+    m_table->horizontalHeaderItem(kButtonColumn)->setToolTip(
+        QStringLiteral("Show this memory as a button in the MEM applet"));
+    m_table->horizontalHeader()->moveSection(kButtonColumn, 0);
     m_table->setAccessibleName(QStringLiteral("Memory channels"));
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -520,7 +527,9 @@ MemoryDialog::MemoryDialog(RadioModel* model, QWidget* parent)
     connect(m_selectAllBtn, &QPushButton::clicked, this, &MemoryDialog::onSelectAll);
     connect(m_removeBtn, &QPushButton::clicked, this, &MemoryDialog::onRemove);
     connect(m_table, &QTableWidget::cellDoubleClicked,
-            this, [this](int row, int) { activateMemoryRow(row); });
+            this, [this](int row, int col) {
+        if (col != kButtonColumn) { activateMemoryRow(row); }
+    });
     connect(m_table->selectionModel(), &QItemSelectionModel::selectionChanged,
             this, &MemoryDialog::updateSelectionActions);
     connect(m_table->selectionModel(), &QItemSelectionModel::currentRowChanged,
@@ -588,8 +597,14 @@ MemoryDialog::MemoryDialog(RadioModel* model, QWidget* parent)
 
     // Send edits to the radio when any cell changes
     connect(m_table, &QTableWidget::cellChanged, this, [this](int row, int col) {
+        if (col == kButtonColumn) {
+            submitButtonChoice(row);
+            return;
+        }
         submitCellEdit(row, col);
     });
+    connect(&MemoryButtonStore::instance(), &MemoryButtonStore::changed,
+            this, &MemoryDialog::updateButtonColumn);
     // Double-click tunes to the selected memory.
     // Editing is explicit via the Edit button to avoid accidental cell mutations.
 
@@ -880,6 +895,13 @@ void MemoryDialog::populateTable()
         m_table->setItem(row, col++, new QTableWidgetItem(
             QString::number(m.diguOffset)));
 
+        auto* buttonItem = new QTableWidgetItem();
+        buttonItem->setCheckState(MemoryButtonStore::instance().isButton(*m_model, m.index)
+            ? Qt::Checked : Qt::Unchecked);
+        buttonItem->setData(Qt::AccessibleTextRole,
+            QStringLiteral("Memory button for %1").arg(m.name));
+        m_table->setItem(row, kButtonColumn, buttonItem);
+
         // Store memory index in first column's data for retrieval
         m_table->item(row, 0)->setData(Qt::UserRole, m.index);
         m_table->item(row, 0)->setData(Qt::UserRole + 1, QVariant::fromValue(m_model->memorySlotRevision(m.index)));
@@ -890,7 +912,9 @@ void MemoryDialog::populateTable()
         // Filter, RX Tone, and Data Mode. Replace these numeric roles before
         // any Icom profile ever enables canWriteMemories.
         // Squelch column (10) uses checkbox — keep it user-checkable.
-        for (int c = 0; c < m_table->columnCount(); ++c) {
+        // The Button choice is AetherSDR's own, so it stays open on any radio.
+        buttonItem->setFlags(buttonItem->flags() & ~Qt::ItemIsEditable);
+        for (int c = 0; c < COLUMNS.size(); ++c) {
             auto* item = m_table->item(row, c);
             if (item && c != 10 && m_model->memoriesWritable())
                 item->setFlags(item->flags() | Qt::ItemIsEditable);
@@ -999,6 +1023,40 @@ void MemoryDialog::populateTable()
 bool MemoryDialog::isSortableColumn(int column) const
 {
     return column == 2 || column == 3 || column == 4;
+}
+
+void MemoryDialog::submitButtonChoice(int row)
+{
+    const auto* indexItem = m_table->item(row, 0);
+    const auto* item = m_table->item(row, kButtonColumn);
+    if (!indexItem || !item) {
+        return;
+    }
+    const bool on = item->checkState() == Qt::Checked;
+    if (!MemoryButtonStore::instance().setButton(*m_model, indexItem->data(Qt::UserRole).toInt(), on)
+        && on) {
+        const bool full = m_model->isConnected();
+        updateButtonColumn();
+        if (full) {
+            showMemoryMessage(this, QStringLiteral("Memory Buttons"),
+                QStringLiteral("All %1 memory buttons are in use. Untick one first.")
+                    .arg(MemoryButtonLayout::kMaxButtons));
+        }
+    }
+}
+
+void MemoryDialog::updateButtonColumn()
+{
+    const QSignalBlocker blocker(m_table);
+    for (int row = 0; row < m_table->rowCount(); ++row) {
+        const auto* indexItem = m_table->item(row, 0);
+        auto* item = m_table->item(row, kButtonColumn);
+        if (indexItem && item) {
+            item->setCheckState(MemoryButtonStore::instance().isButton(
+                *m_model, indexItem->data(Qt::UserRole).toInt()) ? Qt::Checked : Qt::Unchecked);
+        }
+    }
+    m_table->viewport()->update();
 }
 
 void MemoryDialog::submitCellEdit(int row, int col)

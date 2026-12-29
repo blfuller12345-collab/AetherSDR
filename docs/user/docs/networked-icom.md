@@ -401,6 +401,8 @@ An interrupted application shutdown can leave an old network session on the radi
 
 ### Connect by IP fails with a handshake error
 
+When you pick an Icom that is still starting up, AetherSDR shows **Waiting for … to start** and keeps trying for 90 seconds before it reports a failure. Cancel from the radio's tab.
+
 If the radio does not respond, check its power and network connection. If it connects but the CI-V or audio stream does not start, check the port shown in the message against the radio’s network settings.
 
 1. Check that network (remote) control is enabled on the radio.

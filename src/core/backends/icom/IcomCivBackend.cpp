@@ -951,6 +951,9 @@ void IcomCivBackend::connectRadio(const RadioConnectRequest& request)
     m_civAmbiguous = false;
     m_civUnexpectedResponderWarned = false;
     m_civDetectAttempts = 0;
+    // A radio that has just powered up can open the network session before it
+    // answers CI-V. Reconnecting settles that; the count spans the reconnects.
+    if (!request.automaticReconnect) { m_identityRestartsLeft = kIdentityRestarts; }
     m_waitingForWake = request.params.value(QStringLiteral("icom.waitingForWake")).toBool();
     m_wakeOnConnect = request.params.value(QStringLiteral("icom.wakeOnConnect")).toBool();
     m_wakeModelId = request.params.value(QStringLiteral("icom.wakeModelId")).toUInt();
@@ -1777,6 +1780,14 @@ void IcomCivBackend::requestCivIdentity(std::uint64_t sessionGeneration)
                 return;
             }
             emit configurationWarning(QStringLiteral("Radio did not provide a wake address. Retry the connection."));
+            return;
+        }
+        if (m_identityRestartsLeft > 0) {
+            --m_identityRestartsLeft;
+            qCWarning(lcIcomAddr) << "no CI-V identity; reconnecting the session";
+            disconnectRadio();
+            emit connectionError(QStringLiteral(
+                "The radio did not identify itself yet; reconnecting"));
             return;
         }
         emit configurationWarning(QStringLiteral(

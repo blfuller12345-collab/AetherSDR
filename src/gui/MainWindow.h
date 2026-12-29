@@ -32,6 +32,7 @@
 #include "core/AudioEngine.h"
 #ifdef AETHER_ENABLE_RADE_V2
 #include "core/Rad2ProfileSwitcher.h"
+#include "RadioSetupMemory.h"
 #endif
 #include "core/ReceivePresentationSync.h"
 #include "gui/BandRecallSelectionGuard.h"  // band-recall slice-selection window
@@ -614,6 +615,26 @@ private:
     void askBeaconOffForTransmit();
     void updateBeaconButton();
     void maybeRestoreLastSession();
+    // Each radio's own workspace and global profile (MainWindow_RadioSetup.cpp).
+    RadioSetupMemory m_radioSetups;
+    bool m_radioSetupReady{false};         // restored; changes are the operator's again
+    bool m_radioSetupRestoredOnce{false};
+    bool m_radioSetupSlicesIn{false};
+    quint64 m_radioSetupToken{0};
+    QString m_radioSetupProfile;           // being loaded
+    QString activeRadioSetupKey() const;
+    void saveRadioSetups();
+    void wireRadioSetupMemory();
+    void restoreRadioSetup(bool chosen);
+    void radioSetupDisconnected();
+    void loadRadioSetupProfile();
+    void finishRadioSetupRestore();
+    void rememberRadioSetup(bool closing);
+    // A radio that is still starting up is tried again instead of failed.
+    qint64 m_radioSwitchStartedMs{0};
+    quint64 m_radioSwitchAttempt{0};
+    bool retryRadioWhileStarting(const QString& reason);
+    void publishSelectedRadio();
     void saveLastSessionProfile();
     BandStackPreselectResult preselectBandStackForTune(SliceModel* slice, double mhz,
                                                        const char* source);

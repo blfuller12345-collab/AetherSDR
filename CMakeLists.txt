@@ -1748,6 +1748,8 @@ set(GUI_SOURCES
     src/gui/MainWindow_DigitalModes.cpp
     src/gui/MainWindow_Spots.cpp
     src/gui/MainWindow_LastSession.cpp
+    src/gui/MainWindow_RadioSetup.cpp
+    src/gui/RadioSetupMemory.cpp
     src/gui/MainWindow_Rad2Profiles.cpp
     src/gui/MainWindow_NightBlank.cpp
     src/gui/MainWindow_Beacon.cpp
@@ -1889,6 +1891,9 @@ set(GUI_SOURCES
     src/gui/Ctr2ProxyPanel.cpp
     src/gui/FirmwareInstallDialog.cpp
     src/gui/MeterApplet.cpp
+    src/gui/MemoryButtonLayout.cpp
+    src/gui/MemoryButtonStore.cpp
+    src/gui/MemoryButtonsApplet.cpp
     src/gui/ProfileSwitcherApplet.cpp
     src/gui/RadeApplet.cpp
     src/gui/HealthApplet.cpp

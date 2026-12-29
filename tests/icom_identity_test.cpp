@@ -79,6 +79,7 @@ struct IcomCivBackendTestAccess {
     static qint64 now(const IcomCivBackend& b) { return b.nowMs(); }
     static void staleRetry(IcomCivBackend& b, std::uint64_t generation)
     { b.requestCivIdentity(generation); }
+    static void allowRestarts(IcomCivBackend& b, int count) { b.m_identityRestartsLeft = count; }
     static int attempts(const IcomCivBackend& b) { return b.m_civDetectAttempts; }
     static constexpr int detectMaxAttempts() { return IcomCivBackend::kCivDetectMaxAttempts; }
     static constexpr int wakeDetectMaxAttempts() { return IcomCivBackend::kCivDetectWakeMaxAttempts; }
@@ -409,6 +410,17 @@ int main(int argc, char** argv)
     check(warnings == 1 && !IcomCivBackendTestAccess::retrying(silent)
               && !silent.capabilities().canTransmit,
           "retry exhaustion reports one actionable error and stays conservative");
+    // A radio that has just powered up: reconnect before giving up on it.
+    int restarts = 0;
+    QObject::connect(&silent, &IRadioBackend::connectionError, [&](const QString&) { ++restarts; });
+    IcomCivBackendTestAccess::connect(silent, "Starting radio");
+    IcomCivBackendTestAccess::allowRestarts(silent, 1);
+    for (int i = 0; i < detectMaxAttempts; ++i) { IcomCivBackendTestAccess::timeout(silent); }
+    check(restarts == 1 && warnings == 1 && !silent.isConnected(),
+          "a silent new session is reconnected without a warning");
+    IcomCivBackendTestAccess::connect(silent, "Starting radio");
+    for (int i = 0; i < detectMaxAttempts; ++i) { IcomCivBackendTestAccess::timeout(silent); }
+    check(restarts == 1 && warnings == 2, "after the last restart it reports the problem");
     silent.disconnectRadio();
     check(!IcomCivBackendTestAccess::retrying(silent),
           "disconnect cancels pending discovery");

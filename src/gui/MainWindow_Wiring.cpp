@@ -76,6 +76,7 @@
 #include "HealthApplet.h"
 #include "ImageFileDialog.h"
 #include "MeterApplet.h"
+#include "MemoryButtonsApplet.h"
 #include "ProfileSwitcherApplet.h"
 #include "SMeterWidget.h"
 #include "TunerApplet.h"
@@ -8908,6 +8909,15 @@ void MainWindow::wireMeters()
 
     // ── PROF applet: Global / TX / Mic profile switcher (#3376) ─────────────
     m_appletPanel->profileSwitcherApplet()->setRadioModel(&m_radioModel);
+
+    // ── MEM applet: a bank of memory buttons ────────────────────────────────
+    m_appletPanel->memoryButtonsApplet()->setRadioModel(&m_radioModel);
+    connect(m_appletPanel->memoryButtonsApplet(), &MemoryButtonsApplet::memoryActivated,
+            this, [this](int memoryIndex) { activateMemorySpot(memoryIndex); });
+    connect(m_appletPanel->memoryButtonsApplet(), &MemoryButtonsApplet::memoryWindowRequested,
+            this, &MainWindow::showMemoryDialog);
+    connect(m_appletPanel->memoryButtonsApplet(), &MemoryButtonsApplet::statusMessage,
+            this, [this](const QString& text) { statusBar()->showMessage(text, 5000); });
 
     // ── HLTH applet: same meter model — derives antenna-health state from
     //    SWR / power trends across radio / tuner / amp sources.

@@ -2126,6 +2126,7 @@ MainWindow::MainWindow(QWidget* parent)
     // (MainWindow_DspApplets.cpp, #3351 Phase 2d).
     wireDspApplets();
     wireWorkspaceCanvas();   // RFC #4887 phase 3 — MainWindow_Workspace.cpp
+    wireRadioSetupMemory();
 
     // PROC / NOR / DX / DX+ -> the client compressor, on a radio that modulates
     // on this host. After wireDspApplets(), which is what gives the applet panel
@@ -4695,6 +4696,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // global profile for the next launch to load.
     {
         ShutdownTrace trace("radio.save_last_session");
+        rememberRadioSetup(true);
         saveLastSessionProfile();
     }
     {
@@ -7633,7 +7635,10 @@ void MainWindow::onConnectionStateChanged(bool connected)
 
 void MainWindow::onConnectionError(const QString& msg)
 {
-    if (!m_pendingRadioTarget.isEmpty()) { failRadioSwitch(msg); return; }
+    if (!m_pendingRadioTarget.isEmpty()) {
+        if (!retryRadioWhileStarting(msg)) { failRadioSwitch(msg); }
+        return;
+    }
 
     // A failed auto-connect must count, or the retry is unbounded — see
     // maybeAutoConnectToDiscoveredRadio(). Done here rather than in that slot

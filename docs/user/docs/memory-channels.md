@@ -58,6 +58,22 @@ To move a whole radio database (memories along with profiles) between
 SmartSDR and AetherSDR, use **Profiles → Import/Export Profiles...**; see
 [Profile Management](./profile-management.md).
 
+### Memory buttons
+
+The **MEM** applet is a bank of buttons for the memories you use most. In the
+Memory Channels window, tick **Button** beside each memory you want (up to 28).
+Memories you leave unticked are not affected: they stay in the list and on the
+panadapter.
+
+Each button shows the memory's name, frequency and mode. One click recalls it on
+the active slice, and the button for the memory you are on is lit. On the
+workspace canvas, stretch the applet wide for a single row; when it is narrow the
+buttons wrap.
+
+Right-click a button to move it, change its text or remove it (the memory is
+kept), or to save what you are tuned to as a new button. Each radio keeps its own
+buttons.
+
 ### Memory browse panel
 
 The **Memory** button in the panadapter's overlay menu opens a compact list

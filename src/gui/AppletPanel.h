@@ -72,6 +72,7 @@ class AntennaGeniusApplet;
 class ShackSwitchApplet;
 class GreenHeronApplet;
 class MeterApplet;
+class MemoryButtonsApplet;
 class ProfileSwitcherApplet;
 class HealthApplet;
 class MqttApplet;
@@ -181,6 +182,7 @@ public:
     GreenHeronApplet*    greenHeronApplet() const { return m_greenHeronApplet; }
     MeterApplet*  meterApplet()  { return m_meterApplet; }
     ProfileSwitcherApplet* profileSwitcherApplet() { return m_profApplet; }
+    MemoryButtonsApplet* memoryButtonsApplet() { return m_memoryButtonsApplet; }
     HealthApplet* healthApplet() { return m_healthApplet; }
     KiwiSdrApplet* kiwiSdrApplet() { return m_kiwiSdrApplet; }
 #ifdef HAVE_RADE_V2
@@ -496,6 +498,7 @@ private:
     GreenHeronApplet*    m_greenHeronApplet{nullptr};
     MeterApplet* m_meterApplet{nullptr};
     ProfileSwitcherApplet* m_profApplet{nullptr};
+    MemoryButtonsApplet* m_memoryButtonsApplet{nullptr};
     HealthApplet* m_healthApplet{nullptr};
     KiwiSdrApplet* m_kiwiSdrApplet{nullptr};
 #ifdef HAVE_RADE_V2

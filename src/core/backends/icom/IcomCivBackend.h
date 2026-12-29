@@ -474,6 +474,8 @@ private:
     bool m_civAmbiguous = false;
     bool m_civUnexpectedResponderWarned = false;
     int m_civDetectAttempts = 0;
+    static constexpr int kIdentityRestarts = 2;
+    int m_identityRestartsLeft = 0;
     bool m_wakeOnConnect = false;
     bool m_waitingForWake = false;
     uint m_wakeModelId = 0;

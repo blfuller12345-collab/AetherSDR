@@ -48,6 +48,8 @@ private:
     void populateTable();
     void editCurrentCell();
     void submitCellEdit(int row, int col);
+    void submitButtonChoice(int row);
+    void updateButtonColumn();
     void onAdd();
     void onImport();
     void startImport(const MemoryCsvParseResult& parsed, const QString& fileName,

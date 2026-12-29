@@ -5,10 +5,12 @@
 #include "gui/ProfileManagerDialog.h"
 #include "gui/CanonMessageBox.h"
 #include "gui/CanonWindow.h"
+#include "gui/MemoryButtonStore.h"
 #include "gui/MemoryDialog.h"
 #include "core/ThemeManager.h"
 
 #include <QApplication>
+#include <QHeaderView>
 #include <QByteArray>
 #include <QDialog>
 #include <QEvent>
@@ -105,6 +107,33 @@ void memoryDialog()
     StoredDialogsTestAccess::submit(dialog, 0, 2);
     check(backend->commands.size() == 1 && model.memories().value(7).freq == 146.52,
           "malformed cell cannot reach transport or change memory");
+}
+void memoryButtonColumn()
+{
+    RadioModel model;
+    RadioSetupTestBackend* backend = installRadioSetupBackend(model);
+    for (int index : {7, 8}) {
+        MemoryDelta delta; delta.index = index; delta.name = index == 7 ? "Local" : "Beacon";
+        delta.mode = "FM"; delta.freq = 146.0 + index * 0.02; delta.group = "Test";
+        StoredControlTestAccess::memory(model, delta);
+    }
+    MemoryDialog dialog(&model);
+    StoredDialogsTestAccess::populate(dialog);
+    QTableWidget* table = StoredDialogsTestAccess::table(dialog);
+    const int column = table->columnCount() - 1;
+    check(table->horizontalHeaderItem(column)->text() == "Button"
+              && table->horizontalHeader()->visualIndex(column) == 0, "the Button column is shown first");
+    if (table->rowCount() != 2) { check(false, "both memories are listed"); return; }
+    const auto ticked = [&](int row) { return table->item(row, column)->checkState() == Qt::Checked; };
+    MemoryButtonStore& store = MemoryButtonStore::instance();
+    check(!ticked(0) && !ticked(1), "no memory is a button until it is ticked");
+    table->item(0, column)->setCheckState(Qt::Checked);
+    check(store.isButton(model, 7) && !store.isButton(model, 8), "ticking makes only that memory a button");
+    check(backend->commands.isEmpty(), "the choice is not written to the radio");
+    StoredDialogsTestAccess::populate(dialog);
+    check(ticked(0) && !ticked(1), "the tick survives a refresh");
+    store.setButton(model, 7, false);
+    check(!ticked(0), "removing the button elsewhere unticks it here");
 }
 void stoppedImport()
 {
@@ -559,7 +588,7 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     if (!profile.isValid()) { return 2; }
     AppSettings::instance().load();
-    profileDialog(); memoryDialog(); stoppedImport(); memoryCanonWindow(); memoryRemoveConfirm();
+    profileDialog(); memoryDialog(); memoryButtonColumn(); stoppedImport(); memoryCanonWindow(); memoryRemoveConfirm();
     profileCanonWindow(); profileLegibleAtMinimum(); profileClosePaths(); profileDestructiveConfirm("global", "profileDeleteBtn_global", "Delete", "Delete Profile", "delete");
     profileDestructiveConfirm("cw", "profileResetBtn_cw", "Reset", "Reset CW Profile", "reset"); profileGeometryCarriesOver();
     profileUnsavedLabelOwned();

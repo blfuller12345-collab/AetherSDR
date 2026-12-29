@@ -50,6 +50,7 @@
 #include "ShackSwitchApplet.h"
 #include "GreenHeronApplet.h"
 #include "MeterApplet.h"
+#include "MemoryButtonsApplet.h"
 #include "ProfileSwitcherApplet.h"
 #include "HealthApplet.h"
 #include "KiwiSdrApplet.h"
@@ -172,7 +173,7 @@ constexpr int kStackBottomMargin = 8;
 } // namespace
 
 const QStringList AppletPanel::kDefaultOrder = {
-    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK"
+    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "MEM", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK"
 };
 
 // ── Drop-aware scroll area ──────────────────────────────────────────────────
@@ -1168,6 +1169,9 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_profApplet = new ProfileSwitcherApplet;
     m_appletOrder.append(makeEntry("PROF", "Profile Switcher", m_profApplet, false, m_drawer, m_drawerLayout));
 
+    m_memoryButtonsApplet = new MemoryButtonsApplet;
+    m_appletOrder.append(makeEntry("MEM", "Memory Buttons", m_memoryButtonsApplet, false, m_drawer, m_drawerLayout));
+
     m_kiwiSdrApplet = new KiwiSdrApplet;
     m_appletOrder.append(makeEntry("KSDR", "KiwiSDR", m_kiwiSdrApplet, false,
                                    m_drawer, m_drawerLayout));
@@ -1559,6 +1563,7 @@ QList<AppletPanel::AppletCatalogEntry> AppletPanel::appletCatalog() const
         {QStringLiteral("RADE"),  QStringLiteral("Integration")},
         {QStringLiteral("CLOCK"), QStringLiteral("Station")},
         {QStringLiteral("PROF"),  QStringLiteral("Station")},
+        {QStringLiteral("MEM"),   QStringLiteral("Station")},
     };
 
     QList<AppletCatalogEntry> out;
@@ -2082,6 +2087,7 @@ void AppletPanel::setSlice(SliceModel* slice)
         m_bandApplet->setSlice(slice);
     if (m_aetherClockApplet)
         m_aetherClockApplet->setSlice(slice);
+    m_memoryButtonsApplet->setSlice(slice);
 
     // The mode connection used to be made here with no prior disconnect, and
     // MainWindow calls setSlice on every active-slice change — so returning to
@@ -2237,7 +2243,7 @@ QStringList AppletPanel::defaultButtonOrder() const
     QStringList out = {"VU", "PWR", "RX", "TX", "P/CW", "BAND"};
     const QStringList rest = {
         "LCK", "PHNE", "EQ", "WAVE", "TXDSP",
-        "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "SS", "MQTT"
+        "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "MEM", "SS", "MQTT"
     };
     for (const auto& id : rest)
         if (!out.contains(id)) out.append(id);
