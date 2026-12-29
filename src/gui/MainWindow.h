@@ -31,6 +31,7 @@
 #include "core/RadioDiscovery.h"
 #include "core/AudioEngine.h"
 #ifdef AETHER_ENABLE_RADE_V2
+#include "core/Rad2AutoTune.h"
 #include "core/Rad2ProfileSwitcher.h"
 #include "RadioSetupMemory.h"
 #endif
@@ -2631,6 +2632,13 @@ private:
     bool showsOnlyRad2Spots(const QString& panId) const;
     void followRad2Diversity();
     void followRad2TuningStep();
+    void beginRad2AutoTune();
+    void pollRad2AutoTune();
+    void onRad2AutoTuneSync(bool synced);
+    void onRad2AutoTuneOffset(float hz);
+    Rad2AutoTune m_rad2AutoTune;
+    Rad2AutoTune::Input m_rad2Heard;   // synced, offsetHz and mistune, as last reported
+    bool m_rad2AutoTuneOn{false};
     int m_rad2StepSliceId{-1};         // step already set for this RAD2 session
     void endRad2Diversity();
     int m_rad2MutedSliceId{-1};        // muted by us; ours to unmute

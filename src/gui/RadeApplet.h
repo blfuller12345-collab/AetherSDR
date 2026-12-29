@@ -5,6 +5,7 @@
 #include <QWidget>
 
 class QLabel;
+class QPushButton;
 
 namespace AetherSDR {
 
@@ -31,6 +32,11 @@ public slots:
     // showing it bare would present whatever arrived as if it were a station
     // identifier. Set once at activation, not per decode.
     void setRadeTextCaption(const QString& caption);
+    // RAD2 only: the radio's own FreeDV waveform reports no tuning direction.
+    void setAutoTune(bool offered, bool on);
+
+signals:
+    void autoTuneToggled(bool on);
 
 private:
     QLabel*  m_statusLabel{nullptr};
@@ -39,6 +45,7 @@ private:
     QString  m_textCaption;            // empty = show the value bare
     QLabel*  m_offsetLabel{nullptr};
     QLabel*  m_heardByLabel{nullptr};
+    QPushButton* m_autoTuneButton{nullptr};
     QWidget* m_dataRows{nullptr};
     QLabel*  m_inactiveLabel{nullptr};
 

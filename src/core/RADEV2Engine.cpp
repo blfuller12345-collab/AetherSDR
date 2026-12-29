@@ -193,6 +193,7 @@ bool RADEV2Engine::start() {
     m_txFeatAccum.clear();
     m_txOut24k.clear();
     m_synced = false;
+    m_mistune = 0;
     m_snrDb  = 0.0f;
     m_textStaleAfterTx = false;
     m_stats  = Stats{};
@@ -236,6 +237,7 @@ void RADEV2Engine::stop() {
     m_tailQueued = false;
     m_tailDone = false;
     m_synced = false;
+    m_mistune = 0;
     // Catches an RX-only session, which never reaches the end-of-over path.
     RADE_V2_TAP_RX_FLUSH();
 
@@ -420,6 +422,10 @@ void RADEV2Engine::onRxPassband(const std::vector<std::complex<float>>& block) {
             emit snrChanged(snr);
         }
         emit freqOffsetChanged(float(rade_freq_offset(m_rade)));
+    }
+    if (const int mistune = rade_mistune(m_rade); mistune != m_mistune) {
+        m_mistune = mistune;
+        emit mistuneChanged(mistune);
     }
 }
 

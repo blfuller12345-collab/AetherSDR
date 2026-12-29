@@ -92,6 +92,7 @@ void MainWindow::pollRad2Profiles()
     // Here too: a diversity pair can be made, or a profile load end, after RAD2 began.
     followRad2Diversity();
     followRad2TuningStep();
+    pollRad2AutoTune();
 
     TransmitModel& tx = m_radioModel.transmitModel();
     const SliceModel* slice = m_radioModel.txSlice();

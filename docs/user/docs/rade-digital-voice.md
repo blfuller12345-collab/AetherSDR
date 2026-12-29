@@ -71,6 +71,17 @@ RAD2 usually needs a lower mic level than SSB, and often a different power. Save
 - If AetherSDR doesn't know yet which profiles you use on a band, it keeps the RAD2 ones and says so in the status bar. Pick yours once and they are remembered.
 - Changes you haven't saved to a profile are lost when another one is loaded, unless the radio's Auto-Save is on.
 
+### Tune in a station automatically
+
+RAD2 locks only within about 30 Hz. Click **Auto Tune** in the **RADE Status** applet, and when AetherSDR hears a RAD2 signal it can't lock to, it moves the dial 50 Hz at a time in the direction the receiver reports. It works for stations up to about 90 Hz off, and takes about 2 to 5 seconds. When the station stops talking, it takes out what is left of the offset.
+
+- It finds one station, and then leaves the dial alone until you tune or click a spot.
+- It never moves while you transmit or while the slice is locked, and never more than 100 Hz from where you started. If it finds nothing, it goes back.
+- Your transmit frequency moves with the dial. On a net, turn it off to stay on the net's frequency.
+- Further off than about 90 Hz, RAD2 can show a green dot and play noise. Auto Tune doesn't notice that: tune closer yourself.
+
+It is off until you turn it on, and the setting is remembered.
+
 ### Use RAD2 with diversity
 
 RAD2 decodes one antenna of a diversity pair. Selecting it on either slice puts it on the pair's TX slice, so that you hear and transmit on the same one, and mutes the other slice, which would play the undecoded signal over the speech. The mute ends when you leave RAD2. You can unmute the slice by hand meanwhile.

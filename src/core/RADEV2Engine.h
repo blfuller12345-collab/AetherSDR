@@ -216,6 +216,9 @@ signals:
     void syncChanged(bool synced);
     void snrChanged(float snrDb);
     void freqOffsetChanged(float hz);
+    // Which way a signal that cannot be locked to is off: +1 too high, -1 too low,
+    // 0 nothing to say.
+    void mistuneChanged(int direction);
 
     // One raw inline-data symbol per decoded step (§9.2). Emitted undecoded and
     // unframed deliberately — see setTxCallsign().
@@ -299,6 +302,7 @@ private:
     bool  m_textStaleAfterTx = false;  // reset text on the first receive after an over
 
     bool  m_synced = false;
+    int   m_mistune = 0;
     float m_snrDb  = 0.0f;
 
     // Gain applied to transmitted modem audio (1.0 = what rade_tx produces).

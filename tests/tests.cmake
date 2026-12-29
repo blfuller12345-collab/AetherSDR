@@ -6986,6 +6986,14 @@ target_include_directories(radio_setup_memory_test PRIVATE src src/gui)
 target_link_libraries(radio_setup_memory_test PRIVATE Qt6::Core)
 add_test(NAME radio_setup_memory_test COMMAND radio_setup_memory_test)
 
+# When RAD2 Auto Tune moves the dial, and where to.
+add_executable(rad2_auto_tune_test
+    tests/rad2_auto_tune_test.cpp
+    src/core/Rad2AutoTune.cpp
+)
+target_include_directories(rad2_auto_tune_test PRIVATE src)
+add_test(NAME rad2_auto_tune_test COMMAND rad2_auto_tune_test)
+
 # Which memory each button in the MEM applet recalls.
 add_executable(memory_button_layout_test
     tests/memory_button_layout_test.cpp

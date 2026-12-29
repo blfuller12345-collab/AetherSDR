@@ -100,6 +100,7 @@ signals:
     void syncChanged(bool synced);
     void snrChanged(float snrDb);
     void freqOffsetChanged(float hz);
+    void mistuneChanged(int direction);  // see RADEV2Engine
     void textDecoded(const QString& text, float confidence);
 
 private:

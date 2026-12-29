@@ -347,6 +347,7 @@ void RadeV2Controller::activate(int sliceId)
     connect(m_engine, &RADEV2Engine::syncChanged, this, &RadeV2Controller::syncChanged);
     connect(m_engine, &RADEV2Engine::snrChanged, this, &RadeV2Controller::snrChanged);
     connect(m_engine, &RADEV2Engine::freqOffsetChanged, this, &RadeV2Controller::freqOffsetChanged);
+    connect(m_engine, &RADEV2Engine::mistuneChanged, this, &RadeV2Controller::mistuneChanged);
     connect(m_engine, &RADEV2Engine::textDecoded, this, &RadeV2Controller::textDecoded);
 
     // §7.1b: sync alone checks nothing. A conjugation error acquires and stays

@@ -6,6 +6,8 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPushButton>
+#include <QSignalBlocker>
 
 namespace {
 // Base style for muted-grey informational labels (SNR value, offset, "SNR" caption).
@@ -86,6 +88,24 @@ RadeApplet::RadeApplet(QWidget* parent)
         " background: transparent; border: none; padding: 0; margin: 0; }");
     m_heardByLabel->hide();
     dataVbox->addWidget(m_heardByLabel);
+
+    m_autoTuneButton = new QPushButton(tr("Auto Tune"));
+    m_autoTuneButton->setObjectName(QStringLiteral("rad2AutoTuneButton"));
+    m_autoTuneButton->setCheckable(true);
+    m_autoTuneButton->setAutoDefault(false);
+    m_autoTuneButton->setAccessibleName(tr("RAD2 Auto Tune"));
+    m_autoTuneButton->setToolTip(
+        tr("Moves the dial onto a RAD2 station that is slightly off frequency (up to 90 Hz).\n"
+           "It finds one station, then leaves the dial alone until you tune. Your transmit\n"
+           "frequency moves too, so turn this off on a net."));
+    ThemeManager::instance().applyStyleSheet(m_autoTuneButton,
+        "QPushButton { color: {{color.text.primary}}; background: {{color.background.1}};"
+        " border: 1px solid {{color.accent.dim}}; border-radius: 3px; font-size: 10px;"
+        " padding: 2px 6px; }"
+        "QPushButton:checked { background: #006040; color: #00ff88; border-color: #00a060; }");
+    m_autoTuneButton->hide();
+    connect(m_autoTuneButton, &QPushButton::toggled, this, &RadeApplet::autoTuneToggled);
+    dataVbox->addWidget(m_autoTuneButton);
 
     dataVbox->addStretch();
     m_dataRows->hide();
@@ -177,6 +197,13 @@ void RadeApplet::setHeardBy(const QString& stations)
 {
     m_heardByLabel->setText(stations.isEmpty() ? QString() : tr("Heard by %1").arg(stations));
     m_heardByLabel->setVisible(!stations.isEmpty());
+}
+
+void RadeApplet::setAutoTune(bool offered, bool on)
+{
+    const QSignalBlocker blocker(m_autoTuneButton);
+    m_autoTuneButton->setChecked(on);
+    m_autoTuneButton->setVisible(offered);
 }
 
 void RadeApplet::setRadeTextCaption(const QString& caption)

@@ -11,8 +11,11 @@
 #include "models/VoiceKeyerController.h"
 
 #include <QActionGroup>
+#include <QDeadlineTimer>
 #include <QDesktopServices>
 #include <QDir>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMenu>
 #include <QUrl>
 #include "DStarAvailabilityGate.h"
@@ -523,6 +526,7 @@ void MainWindow::onRadeV2Engaged(int sliceId)
         connect(m_radeV2.get(), &RadeV2Controller::textDecoded,
                 applet, &RadeApplet::setRadeCallsign);
     }
+    beginRad2AutoTune();
     // FreeDV Reporter: station reporting when the user has opted in.
     if (AppSettings::instance().value("FreeDvAutoReport", "False").toString() == "True") {
         startFreeDvReporting(sliceId);
@@ -606,6 +610,67 @@ void MainWindow::followRad2TuningStep()
     qCInfo(lcRade) << "RAD2 tuning step set to" << kRad2StepHz << "Hz on slice" << id;
 }
 
+void MainWindow::beginRad2AutoTune()
+{
+    static const QString kSettings = QStringLiteral("Rad2Settings");
+    static const QString kAutoTune = QStringLiteral("autoTune");
+    const auto stored = [] {
+        return QJsonDocument::fromJson(
+            AppSettings::instance().value(kSettings, QString()).toString().toUtf8()).object();
+    };
+    m_rad2AutoTuneOn = stored().value(kAutoTune).toBool(false);
+    m_rad2AutoTune.reset();
+    m_rad2Heard = {};
+    // The engaged() signal can come again for another slice.
+    disconnect(m_radeV2.get(), &RadeV2Controller::mistuneChanged, this, nullptr);
+    connect(m_radeV2.get(), &RadeV2Controller::mistuneChanged, this,
+            [this](int direction) { m_rad2Heard.mistune = direction; });
+    connect(m_radeV2.get(), &RadeV2Controller::syncChanged, this,
+            &MainWindow::onRad2AutoTuneSync, Qt::UniqueConnection);
+    connect(m_radeV2.get(), &RadeV2Controller::freqOffsetChanged, this,
+            &MainWindow::onRad2AutoTuneOffset, Qt::UniqueConnection);
+
+    RadeApplet* applet = m_appletPanel->radeApplet();
+    if (!applet) { return; }
+    applet->setAutoTune(true, m_rad2AutoTuneOn);
+    disconnect(applet, &RadeApplet::autoTuneToggled, this, nullptr);
+    connect(applet, &RadeApplet::autoTuneToggled, this, [this, stored](bool on) {
+        m_rad2AutoTuneOn = on;
+        m_rad2AutoTune.reset();
+        QJsonObject settings = stored();
+        settings.insert(kAutoTune, on);
+        AppSettings::instance().setValue(kSettings, QString::fromUtf8(
+            QJsonDocument(settings).toJson(QJsonDocument::Compact)));
+        AppSettings::instance().save();
+    });
+}
+
+void MainWindow::onRad2AutoTuneSync(bool synced) { m_rad2Heard.synced = synced; }
+void MainWindow::onRad2AutoTuneOffset(float hz) { m_rad2Heard.offsetHz = hz; }
+
+void MainWindow::pollRad2AutoTune()
+{
+    if (m_shuttingDown || !m_rad2AutoTuneOn || !m_radeV2) { return; }
+    SliceModel* slice = m_radioModel.slice(m_radeV2->sliceId());
+    if (!slice || slice->mode().compare(QLatin1String("RAD2"), Qt::CaseInsensitive) != 0) {
+        return;
+    }
+    const TransmitModel& tx = m_radioModel.transmitModel();
+    Rad2AutoTune::Input heard = m_rad2Heard;
+    heard.nowMs = QDeadlineTimer::current().deadline();
+    heard.dialHz = slice->frequency() * 1.0e6;
+    heard.hold = slice->isLocked() || m_radioModel.isRadioTransmitting() || tx.isTransmitting()
+        || tx.isMox() || tx.isTuning() || m_radioModel.profileLoadHoldsRadioStateWrites();
+    const std::optional<double> to = m_rad2AutoTune.poll(heard);
+    if (!to) { return; }
+    const int byHz = qRound(*to - heard.dialHz);
+    qCInfo(lcRade) << "RAD2 auto tune:" << byHz << "Hz to" << qRound64(*to) << "Hz, direction"
+                   << heard.mistune << "last offset" << heard.offsetHz;
+    slice->setFrequency(*to / 1.0e6);
+    statusBar()->showMessage(tr("RAD2 Auto Tune: moved %1%2 Hz")
+                                 .arg(byHz > 0 ? QStringLiteral("+") : QString()).arg(byHz), 5000);
+}
+
 void MainWindow::endRad2Diversity()
 {
     m_rad2DiversityHandledId = -1;
@@ -667,6 +732,7 @@ void MainWindow::onRadeV2Disengaged(int sliceId)
     }
     if (auto* applet = m_appletPanel ? m_appletPanel->radeApplet() : nullptr) {
         disconnect(m_radeV2.get(), nullptr, applet, nullptr);
+        applet->setAutoTune(false, m_rad2AutoTuneOn);
         applet->setRadeSynced(false);
         applet->setRadeCallsign(QString());
         applet->setRadeTextCaption(QString());  // or the FreeDV display inherits it
