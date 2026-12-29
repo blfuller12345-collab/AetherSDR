@@ -35,6 +35,17 @@ public:
 
     // The memory a button stands for, or -1 when it no longer exists.
     static int resolve(const Button& button, const Memories& memories);
+    // Whether the slice is on this memory, so its button is lit.
+    struct Tuned {
+        double freq{0.0};
+        QString mode;
+        bool fm{false};
+        QString offsetDir;
+        double repeaterOffset{0.0};
+        QString toneMode;
+        double toneValue{0.0};
+    };
+    static bool isTuned(const MemoryEntry& memory, const Tuned& tuned);
     static QString title(const Button& button, const MemoryEntry& memory);
     static QString frequencyText(double mhz);
     // Buttons per row: one straight row when they fit, else even rows.

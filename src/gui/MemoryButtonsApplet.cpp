@@ -14,8 +14,6 @@
 #include <QPushButton>
 #include <QResizeEvent>
 
-#include <cmath>
-
 namespace AetherSDR {
 
 namespace {
@@ -113,6 +111,10 @@ void MemoryButtonsApplet::setSlice(SliceModel* slice)
     if (m_slice) {
         connect(m_slice, &SliceModel::frequencyChanged, this, &MemoryButtonsApplet::updateActive);
         connect(m_slice, &SliceModel::modeChanged, this, &MemoryButtonsApplet::updateActive);
+        connect(m_slice, &SliceModel::repeaterOffsetDirChanged, this, &MemoryButtonsApplet::updateActive);
+        connect(m_slice, &SliceModel::fmRepeaterOffsetFreqChanged, this, &MemoryButtonsApplet::updateActive);
+        connect(m_slice, &SliceModel::fmToneModeChanged, this, &MemoryButtonsApplet::updateActive);
+        connect(m_slice, &SliceModel::fmToneValueChanged, this, &MemoryButtonsApplet::updateActive);
     }
     updateActive();
 }
@@ -177,13 +179,19 @@ void MemoryButtonsApplet::refresh()
 
 void MemoryButtonsApplet::updateActive()
 {
+    MemoryButtonLayout::Tuned tuned;
+    if (m_slice) {
+        const QString mode = m_slice->mode();
+        tuned = {m_slice->frequency(), mode,
+                 mode == QLatin1String("FM") || mode == QLatin1String("NFM"),
+                 m_slice->repeaterOffsetDir(), m_slice->fmRepeaterOffsetFreq(),
+                 m_slice->fmToneMode(), m_slice->fmToneValue().toDouble()};
+    }
     for (const Shown& shown : m_shown) {
         bool on = false;
         if (m_model && m_slice) {
             const auto it = m_model->memories().constFind(shown.memory);
-            on = it != m_model->memories().cend()
-                && std::abs(it->freq - m_slice->frequency()) < 0.0000005
-                && (it->mode.isEmpty() || it->mode == m_slice->mode());
+            on = it != m_model->memories().cend() && MemoryButtonLayout::isTuned(*it, tuned);
         }
         shown.button->setChecked(on);
     }

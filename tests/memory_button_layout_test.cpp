@@ -59,6 +59,30 @@ int main()
     moved[0] = entry(0, 147.0, "Local");
     check(L::resolve(local, moved) == 0, "an edited frequency is still the same memory");
 
+    // Two unnamed memories have only their frequency to tell them apart.
+    L::Button unnamed{3, 146.06, "", ""};
+    QMap<int, MemoryEntry> reused;
+    reused.insert(3, entry(3, 147.30, ""));
+    check(L::resolve(unnamed, reused) == -1, "an unnamed button ignores another unnamed memory in its slot");
+    reused.insert(9, entry(9, 146.06, ""));
+    check(L::resolve(unnamed, reused) == 9, "and finds its own frequency elsewhere");
+
+    MemoryEntry repeater = entry(1, 146.88, "A");
+    repeater.offsetDir = "down"; repeater.repeaterOffset = 0.6;
+    repeater.toneMode = "ctcss_tx"; repeater.toneValue = 167.9;
+    L::Tuned on{146.88, "FM", true, "DOWN", 0.6, "CTCSS_TX", 167.9};
+    check(L::isTuned(repeater, on), "lit on its own repeater");
+    on.toneValue = 103.5;
+    check(!L::isTuned(repeater, on), "not on the same frequency with another tone");
+    on.toneValue = 167.9; on.offsetDir = "simplex";
+    check(!L::isTuned(repeater, on), "nor simplex on its output");
+    MemoryEntry simplex = entry(2, 146.52, "Call");
+    check(L::isTuned(simplex, {146.52, "FM", true, "simplex", 0.6, "off", 100.0}),
+          "simplex without a tone ignores the unused offset and tone");
+    MemoryEntry ssb = entry(4, 144.2, "Call"); ssb.mode = "USB"; ssb.toneMode = "ctcss_tx";
+    check(L::isTuned(ssb, {144.2, "USB", false, "", 0.0, "off", 0.0}) && !L::isTuned(ssb, {144.2, "CW", false, "", 0.0, "", 0.0}),
+          "outside FM only frequency and mode count");
+
     L full;
     for (int i = 0; i < L::kMaxButtons; ++i) { full.setButton(icom, memories, i, true); }
     check(full.buttons(icom).size() == L::kMaxButtons

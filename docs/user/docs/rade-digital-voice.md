@@ -171,6 +171,10 @@ No RAD2 data has reached your computer from the radio for at least five seconds.
 - **"A firewall, a VPN or another program providing RAD2 may be the cause."** Allow AetherSDR through your computer's firewall, and through any firewall or VPN between you and the radio. The radio sends RAD2 data to a separate UDP port. If another program on this radio uses RAD2, disconnect it, then reconnect AetherSDR.
 - **"AetherSDR's Tailscale service inside the radio doesn't carry RAD2."** Use a VPN to the radio's own network instead. See [Tailscale Remote Access](./tailscale-remote-access.md).
 
+### The signal is strong, but the sync dot stays hollow
+
+RAD2 locks only within about 30 Hz, and two radios can differ by that much while showing the same frequency. Tune slowly up and down in 10 Hz steps until the dot turns green; AetherSDR sets the step to 10 Hz when a slice enters RAD2. If you often have to do this, check your radio's frequency calibration.
+
 ### RAD2 is selected, but there is no sync or audio
 
 If the status bar says **RAD2 isn't receiving**, see the section above. Otherwise the other station may not be using RADE V2, or you may be tuned to the wrong frequency.

@@ -62,11 +62,39 @@ int MemoryButtonLayout::resolve(const Button& button, const Memories& memories)
     }
     // Same number, edited name or frequency: still the operator's choice.
     if (stored != memories.cend()
-        && (stored->name.trimmed() == button.name
+        && ((!button.name.isEmpty() && stored->name.trimmed() == button.name)
             || std::abs(stored->freq - button.freq) < kSameFrequencyMhz)) {
         return button.memory;
     }
     return -1;
+}
+
+bool MemoryButtonLayout::isTuned(const MemoryEntry& memory, const Tuned& tuned)
+{
+    if (std::abs(memory.freq - tuned.freq) >= kSameFrequencyMhz
+        || (!memory.mode.isEmpty() && memory.mode.compare(tuned.mode, Qt::CaseInsensitive) != 0)) {
+        return false;
+    }
+    if (!tuned.fm) { return true; }
+    // Repeaters share output frequencies; the offset and access tone tell them apart.
+    const auto plain = [](const QString& value, const char* none) {
+        const QString text = value.trimmed().toLower();
+        return text.isEmpty() || text == QLatin1String(none) ? QString() : text;
+    };
+    const QString direction = plain(memory.offsetDir, "simplex");
+    if (direction != plain(tuned.offsetDir, "simplex")) { return false; }
+    if (!direction.isEmpty() && memory.repeaterOffset != 0.0
+        && std::abs(std::abs(memory.repeaterOffset) - std::abs(tuned.repeaterOffset)) > 0.0005) {
+        return false;
+    }
+    // A radio may report a stored tone squelch as plain tone, so compare the
+    // tone itself and only whether one is in use.
+    const QString toneMode = plain(memory.toneMode, "off");
+    const QString tunedToneMode = plain(tuned.toneMode, "off");
+    if (toneMode.isEmpty() != tunedToneMode.isEmpty()) { return false; }
+    const auto ctcss = [](const QString& mode) { return mode.startsWith(QLatin1String("ctcss")); };
+    return !ctcss(toneMode) || !ctcss(tunedToneMode)
+        || std::abs(memory.toneValue - tuned.toneValue) < 0.05;
 }
 
 QString MemoryButtonLayout::title(const Button& button, const MemoryEntry& memory)

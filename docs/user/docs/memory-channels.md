@@ -66,7 +66,8 @@ Memories you leave unticked are not affected: they stay in the list and on the
 panadapter.
 
 Each button shows the memory's name, frequency and mode. One click recalls it on
-the active slice, and the button for the memory you are on is lit. On the
+the active slice, and the button for the memory you are on is lit
+(for FM, its repeater offset and tone must match too). On the
 workspace canvas, stretch the applet wide for a single row; when it is narrow the
 buttons wrap.
 

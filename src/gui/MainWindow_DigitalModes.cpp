@@ -581,6 +581,31 @@ void MainWindow::followRad2Diversity()
     m_rad2MutedSliceId = partner->sliceId();
 }
 
+// RAD2 locks within about 30 Hz, so the radio's 100 Hz step for this mode goes
+// past stations. Once per RAD2 session: a step picked by hand stands. The radio
+// keeps a step for each mode and brings the other mode's own back by itself.
+void MainWindow::followRad2TuningStep()
+{
+    constexpr int kRad2StepHz = 10;
+    const int id = m_radeV2 ? m_radeV2->sliceId() : -1;
+    if (id < 0) { m_rad2StepSliceId = -1; return; }
+    if (m_shuttingDown || id == m_rad2StepSliceId
+        || m_radioModel.profileLoadHoldsRadioStateWrites()) {
+        return;
+    }
+    SliceModel* slice = m_radioModel.slice(id);
+    if (!slice || slice->mode().compare(QLatin1String("RAD2"), Qt::CaseInsensitive) != 0
+        || !slice->stepList().contains(kRad2StepHz)) {
+        return;
+    }
+    m_rad2StepSliceId = id;
+    if (slice->stepHz() <= kRad2StepHz) { return; }
+    SlicePresetRequest request;
+    request.stepHz = kRad2StepHz;
+    m_radioModel.requestSlicePreset(slice, request);
+    qCInfo(lcRade) << "RAD2 tuning step set to" << kRad2StepHz << "Hz on slice" << id;
+}
+
 void MainWindow::endRad2Diversity()
 {
     m_rad2DiversityHandledId = -1;
