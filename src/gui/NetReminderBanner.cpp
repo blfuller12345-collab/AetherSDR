@@ -40,6 +40,7 @@ NetReminderBanner::NetReminderBanner(QWidget* parent)
         "QLabel { font-weight: 600; font-size: 13px; color: {{color.text.primary}}; }"));
     m_headline->setWordWrap(true);
     m_detail = new QLabel(this);
+    m_detail->setTextFormat(Qt::PlainText);
     theme.applyStyleSheet(m_detail, QStringLiteral(
         "QLabel { color: {{color.text.secondary}}; font-size: 11px; }"));
     textCol->addWidget(m_headline);

@@ -922,6 +922,7 @@ void MainWindow::wireSpotSubsystem()
             this, [queueSpotCmd](const DxSpot& spot) {
         queueSpotCmd(spot, "FreeDV");
     });
+    connect(m_freedvClient, &FreeDvClient::qsyRequested, this, &MainWindow::showQsyRequest);
 #endif
 
     connect(m_wsprFeed, &WsprSpotFeed::spotReceived,

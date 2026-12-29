@@ -87,10 +87,14 @@ RadeV2Controller::RadeV2Controller(RadioModel& radio, QObject* parent)
         }
         const auto* samples = reinterpret_cast<const float*>(stereo24k.constData());
         const int frames = int(stereo24k.size() / qsizetype(2 * sizeof(float)));
+        QByteArray mono(qsizetype(frames) * qsizetype(sizeof(float)), Qt::Uninitialized);
+        auto* out = reinterpret_cast<float*>(mono.data());
         for (int i = 0; i < frames; ++i) {
-            m_radioMicPeak = std::max(m_radioMicPeak, std::abs(samples[2 * i]));
+            out[i] = samples[2 * i];
+            m_radioMicPeak = std::max(m_radioMicPeak, std::abs(out[i]));
         }
         m_radioMicSamples += frames;
+        emit radioMicrophoneAudio(mono, 24000);
         RADEV2Engine* engine = m_engine;
         QMetaObject::invokeMethod(engine, [engine, stereo24k] {
             engine->feedRadioMicAudio(stereo24k);

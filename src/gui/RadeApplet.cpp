@@ -76,6 +76,17 @@ RadeApplet::RadeApplet(QWidget* parent)
     m_offsetLabel->hide();
     dataVbox->addWidget(m_offsetLabel);
 
+    m_heardByLabel = new QLabel;
+    m_heardByLabel->setObjectName(QStringLiteral("radeHeardByLabel"));
+    m_heardByLabel->setTextFormat(Qt::PlainText);
+    m_heardByLabel->setWordWrap(true);
+    m_heardByLabel->setToolTip(tr("Stations that decoded your last over, from FreeDV Reporter."));
+    ThemeManager::instance().applyStyleSheet(m_heardByLabel,
+        "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
+        " background: transparent; border: none; padding: 0; margin: 0; }");
+    m_heardByLabel->hide();
+    dataVbox->addWidget(m_heardByLabel);
+
     dataVbox->addStretch();
     m_dataRows->hide();
     vbox->addWidget(m_dataRows);
@@ -87,6 +98,7 @@ void RadeApplet::setRadeActive(bool on, const QString& label)
     m_active = on;
     m_modeLabel = label.isEmpty() ? QStringLiteral("RADE") : label;
 
+    setHeardBy({});
     m_inactiveLabel->setVisible(!on);
     m_dataRows->setVisible(on);
 
@@ -159,6 +171,12 @@ void RadeApplet::setRadeCallsign(const QString& callsign)
                                  : m_textCaption + QLatin1Char(' ') + callsign);
         m_callsignLabel->show();
     }
+}
+
+void RadeApplet::setHeardBy(const QString& stations)
+{
+    m_heardByLabel->setText(stations.isEmpty() ? QString() : tr("Heard by %1").arg(stations));
+    m_heardByLabel->setVisible(!stations.isEmpty());
 }
 
 void RadeApplet::setRadeTextCaption(const QString& caption)

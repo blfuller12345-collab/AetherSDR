@@ -38,6 +38,7 @@
 // RadeApplet is display-only: it shows RAD2 and the radio's own FreeDV waveform.
 #ifdef HAVE_RADE_V2
 #include "RadeApplet.h"
+#include "NetReminderBanner.h"
 #endif
 #ifdef AETHER_ENABLE_RADE_V2
 #include "core/RadeV2Controller.h"
@@ -858,6 +859,22 @@ void MainWindow::startFreeDvReporting(int sliceId)
                 QMetaObject::invokeMethod(m_freedvClient, [this, tx] {
                     m_freedvClient->reportTxState(tx);
                 });
+                if (tx) {
+                    m_heardBy.clear();
+                    showHeardBy();
+                } else {
+                    // The reports of the over's end take a moment to come back.
+                    QTimer::singleShot(2500, this, [this] {
+                        if (!m_heardBy.isEmpty() && !m_radioModel.isRadioTransmitting()) {
+                            statusBar()->showMessage(tr("Heard by %1").arg(heardByText()), 10000);
+                        }
+                    });
+                }
+            });
+    m_freedvReportConns << connect(m_freedvClient, &FreeDvClient::heardBy, this,
+            [this](const QString& station, int snrDb) {
+                m_heardBy.insert(station, snrDb);
+                showHeardBy();
             });
 
     m_freedvReportConns
@@ -887,6 +904,8 @@ void MainWindow::stopFreeDvReporting(int sliceId)
         disconnect(conn);
     }
     m_freedvReportConns.clear();
+    m_heardBy.clear();
+    showHeardBy();
 
     QMetaObject::invokeMethod(m_freedvClient, [this] { m_freedvClient->disableReporting(); });
 #endif
@@ -894,6 +913,70 @@ void MainWindow::stopFreeDvReporting(int sliceId)
 #endif  // AETHER_ENABLE_RADE_V2
 
 #ifdef HAVE_WEBSOCKETS
+#ifdef AETHER_ENABLE_RADE_V2
+// Strongest first.
+QString MainWindow::heardByText() const
+{
+    QList<QPair<int, QString>> stations;
+    for (auto it = m_heardBy.cbegin(); it != m_heardBy.cend(); ++it) {
+        stations.append({it.value(), it.key()});
+    }
+    std::sort(stations.begin(), stations.end(), std::greater<>());
+    constexpr int kShown = 3;
+    QStringList parts;
+    for (const auto& [snr, station] : std::as_const(stations).first(qMin(kShown, int(stations.size())))) {
+        parts << tr("%1 (%2 dB)").arg(station).arg(snr);
+    }
+    if (stations.size() > kShown) { parts << tr("%1 more").arg(stations.size() - kShown); }
+    return parts.join(QStringLiteral(", "));
+}
+
+void MainWindow::showHeardBy()
+{
+    if (auto* applet = m_appletPanel ? m_appletPanel->radeApplet() : nullptr) {
+        applet->setHeardBy(m_heardBy.isEmpty() ? QString() : heardByText());
+    }
+}
+#endif
+
+// Another station asks this one to move. A banner that takes no keyboard focus:
+// the space bar may be the PTT key.
+void MainWindow::showQsyRequest(const QString& callsign, double freqMhz, const QString& message)
+{
+    if (!m_qsyBanner) {
+        m_qsyBanner = new NetReminderBanner(this);
+        m_qsyBanner->setAccessibleName(tr("Request to change frequency"));
+        connect(m_qsyBanner, &NetReminderBanner::tuneRequested, this, [this](const QString& mhz) {
+            tuneToFreeDvStation(mhz.toDouble());
+        });
+    }
+    const QString mhz = QString::number(freqMhz, 'f', 4);
+    m_qsyBanner->showReminder(mhz, tr("%1 asks you to come to %2 MHz").arg(callsign, mhz),
+                              message.isEmpty() ? tr("Sent through FreeDV Reporter") : message,
+                              activeSlice() != nullptr);
+}
+
+void MainWindow::tuneToFreeDvStation(double freqMhz)
+{
+    auto* sl = activeSlice();
+    if (!sl || freqMhz <= 0.0) return;
+    if (m_radioModel.isRadioTransmitting()) {
+        statusBar()->showMessage(tr("Not tuned: you are transmitting."), 5000);
+        return;
+    }
+    // Don't select RAD2 on a frequency the slice never actually moved
+    // to — pointless if the tune itself was refused (#4125 review).
+    if (tuneBlockedByGuards(sl))
+        return;
+    applyTuneRequest(sl, freqMhz, TuneIntent::AbsoluteJump, "freedv-reporter");
+#ifdef AETHER_ENABLE_RADE_V2
+    // Where RAD2 is not offered this only tunes (#2298, #4125).
+    if (AppSettings::instance().value("SpotAutoSwitchMode", "True").toString() == "True") {
+        selectRad2(sl);
+    }
+#endif
+}
+
 void MainWindow::showFreeDvReporter()
 {
     if (!m_freedvReporterDialog) {
@@ -920,21 +1003,20 @@ void MainWindow::showFreeDvReporter()
                 m_freedvReporterDialog, &FreeDvReporterDialog::setReportingActive,
                 Qt::QueuedConnection);
         connect(m_freedvReporterDialog, &FreeDvReporterDialog::tuneRequested,
-                this, [this](double freqMhz) {
-            auto* sl = activeSlice();
-            if (!sl) return;
-            // Don't select RAD2 on a frequency the slice never actually moved
-            // to — pointless if the tune itself was refused (#4125 review).
-            if (tuneBlockedByGuards(sl))
-                return;
-            applyTuneRequest(sl, freqMhz, TuneIntent::AbsoluteJump, "freedv-reporter");
+                this, &MainWindow::tuneToFreeDvStation);
 #ifdef AETHER_ENABLE_RADE_V2
-            // Where RAD2 is not offered this only tunes (#2298, #4125).
-            if (AppSettings::instance().value("SpotAutoSwitchMode", "True").toString() == "True") {
-                selectRad2(sl);
-            }
-#endif
+        connect(m_freedvReporterDialog, &FreeDvReporterDialog::qsyRequested,
+                this, [this](const QString& sid, const QString& callsign) {
+            const SliceModel* slice = m_radioModel.slice(m_freedvReportSliceId);
+            if (!slice) { return; }
+            const double mhz = slice->frequency();
+            QMetaObject::invokeMethod(m_freedvClient, [this, sid, mhz] {
+                m_freedvClient->requestQsy(sid, mhz);
+            });
+            statusBar()->showMessage(tr("Asked %1 to come to %2 MHz.")
+                                         .arg(callsign, QString::number(mhz, 'f', 4)), 8000);
         });
+#endif
         // Seed: reporting may already be on when the dialog is first opened.
         m_freedvReporterDialog->setReportingActive(
             m_freedvClient->isReportingEnabled());

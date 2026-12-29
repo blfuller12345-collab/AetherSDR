@@ -59,6 +59,15 @@ QVariant FreeDvReporterModel::data(const QModelIndex& index, int role) const
     const FreeDvClient::StationInfo& info = row.info;
     const int col = index.column();
 
+    if (role == SidRole) { return row.sid; }
+    if (role == ActiveRole) {
+        const QDateTime now = QDateTime::currentDateTimeUtc();
+        const auto recent = [&now](const QDateTime& t) {
+            return t.isValid() && t.secsTo(now) < kActiveSec;
+        };
+        return info.status == u"TX" || recent(info.lastTxTime) || recent(info.lastRxTime);
+    }
+
     if (role == Qt::DisplayRole || role == Qt::UserRole) {
         switch (col) {
         case Callsign:

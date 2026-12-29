@@ -18,12 +18,14 @@
 #include <QCheckBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QRadioButton>
 #include <QPushButton>
 #include <QButtonGroup>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonDocument>
+#include <QTimer>
 #include <cmath>
 
 namespace AetherSDR {
@@ -58,9 +60,24 @@ public:
         endFilterChange(QSortFilterProxyModel::Direction::Rows);
     }
 
+    void setActiveOnly(bool on)
+    {
+        beginFilterChange();
+        m_activeOnly = on;
+        endFilterChange(QSortFilterProxyModel::Direction::Rows);
+    }
+
+    // Stations stop being active with time alone.
+    void refreshActive() { if (m_activeOnly) { setActiveOnly(true); } }
+
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const override
     {
+        if (m_activeOnly
+            && !sourceModel()->index(sourceRow, 0, sourceParent)
+                    .data(FreeDvReporterModel::ActiveRole).toBool()) {
+            return false;
+        }
         const QModelIndex mhzIdx = sourceModel()->index(
             sourceRow, FreeDvReporterModel::MHz, sourceParent);
         const double mhz = sourceModel()->data(mhzIdx, Qt::UserRole).toDouble();
@@ -95,6 +112,7 @@ private:
     FilterMode                    m_mode{Band};
     QVector<QPair<double,double>> m_bands;   // empty = "All"
     double                        m_freqHz{0.0};
+    bool                          m_activeOnly{false};
 };
 
 // ── Band table ─────────────────────────────────────────────────────────────
@@ -332,6 +350,10 @@ void FreeDvReporterDialog::buildBody()
         if (mhz > 0.0) emit tuneRequested(mhz);
     });
 
+    m_table->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_table, &QWidget::customContextMenuRequested,
+            this, &FreeDvReporterDialog::showStationMenu);
+
     root->addWidget(m_table, 1);
 
     // ── Bottom controls ────────────────────────────────────────────────────
@@ -340,6 +362,21 @@ void FreeDvReporterDialog::buildBody()
 
     m_trackCheck = new QCheckBox("Track");
     bottom->addWidget(m_trackCheck);
+
+    m_activeCheck = new QCheckBox("Active");
+    m_activeCheck->setObjectName(QStringLiteral("fdvReporterActiveCheck"));
+    m_activeCheck->setAccessibleName("Active stations only");
+    m_activeCheck->setToolTip("Show only stations that transmitted or received someone "
+                              "in the last 5 minutes");
+    bottom->addWidget(m_activeCheck);
+    connect(m_activeCheck, &QCheckBox::toggled, this, [this, proxy](bool on) {
+        proxy->setActiveOnly(on);
+        persistSettings();
+    });
+    auto* activeTimer = new QTimer(this);
+    activeTimer->setInterval(10000);
+    connect(activeTimer, &QTimer::timeout, this, [proxy] { proxy->refreshActive(); });
+    activeTimer->start();
 
     m_bandRadio = new QRadioButton("Band");
     m_bandRadio->setChecked(true);
@@ -404,6 +441,29 @@ void FreeDvReporterDialog::buildBody()
     applyBandFilter();
 }
 
+void FreeDvReporterDialog::showStationMenu(const QPoint& pos)
+{
+    const QModelIndex at = m_table->indexAt(pos);
+    if (!at.isValid()) { return; }
+    const int row = m_proxy->mapToSource(at).row();
+    const QString sid = m_model->index(row, 0).data(FreeDvReporterModel::SidRole).toString();
+    const QString callsign = m_model->index(row, FreeDvReporterModel::Callsign).data().toString();
+    const double mhz = m_model->index(row, FreeDvReporterModel::MHz).data(Qt::UserRole).toDouble();
+
+    // Stations come and go while it is open, so it keeps the station, not the row.
+    auto* menu = new QMenu(m_table);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    QAction* tune = menu->addAction(QStringLiteral("Tune to %1").arg(callsign));
+    tune->setEnabled(mhz > 0.0);
+    connect(tune, &QAction::triggered, this, [this, mhz] { emit tuneRequested(mhz); });
+    QAction* ask = menu->addAction(m_reportingActive
+        ? QStringLiteral("Ask %1 to Come to My Frequency").arg(callsign)
+        : QStringLiteral("Ask %1 to Come to My Frequency (reporting off)").arg(callsign));
+    ask->setEnabled(m_reportingActive);
+    connect(ask, &QAction::triggered, this, [this, sid, callsign] { emit qsyRequested(sid, callsign); });
+    menu->popup(m_table->viewport()->mapToGlobal(pos));
+}
+
 // ── Public interface ───────────────────────────────────────────────────────
 
 void FreeDvReporterDialog::setActiveSlice(SliceModel* slice)
@@ -458,6 +518,7 @@ void FreeDvReporterDialog::reloadMessage()
 
 void FreeDvReporterDialog::setReportingActive(bool active)
 {
+    m_reportingActive = active;
     m_msgEdit->setEnabled(active);
     m_msgSendBtn->setEnabled(active);
 
@@ -595,6 +656,7 @@ void FreeDvReporterDialog::persistSettings() const
 
     QJsonObject obj;
     obj["track"]       = m_trackCheck->isChecked();
+    obj["activeOnly"]  = m_activeCheck->isChecked();
     obj["bandMode"]    = m_bandRadio->isChecked();
     obj["bandVersion"] = 1;
 
@@ -640,6 +702,7 @@ void FreeDvReporterDialog::restoreSettings()
     }
 
     m_trackCheck->setChecked(track);
+    m_activeCheck->setChecked(obj.value("activeOnly").toBool(false));
     if (bandMode) m_bandRadio->setChecked(true);
     else          m_freqRadio->setChecked(true);
 

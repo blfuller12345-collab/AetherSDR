@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QTest>
 #include <QWebSocket>
 #include <QWebSocketServer>
@@ -53,6 +54,8 @@ public:
     QUrl url() const { return m_server.serverUrl(); }
     void dropClient() { m_socket->close(); }
     void clear() { m_events = {}; }
+    void send(const QString& name, const QJsonObject& data) { sendArray({name, data}); }
+    void sendBulk(const QJsonArray& pairs) { sendArray({"bulk_update", pairs}); }
 
     // Payloads of every `name` event since clear().
     QList<QJsonObject> events(const QString& name) const
@@ -68,6 +71,12 @@ public:
     QList<QJsonObject> auths;  // one for each Socket.IO connect
 
 private:
+    void sendArray(const QJsonArray& event)
+    {
+        m_socket->sendTextMessage(QStringLiteral("42") + QString::fromUtf8(
+            QJsonDocument(event).toJson(QJsonDocument::Compact)));
+    }
+
     void onFrame(const QString& frame)
     {
         if (frame.startsWith(QLatin1String("40"))) {
@@ -282,6 +291,72 @@ void testRadeV2()
     client.stopConnection();
 }
 
+// What the client makes of other stations' events.
+void testIncoming()
+{
+    FakeReporter server;
+    FreeDvClient client;
+    connectReporting(client, server, FreeDvClient::ModeRadeV2, "USB");
+    QSignalSpy spots(&client, &FreeDvClient::spotReceived);
+    QSignalSpy heard(&client, &FreeDvClient::heardBy);
+    QSignalSpy asked(&client, &FreeDvClient::qsyRequested);
+    const auto settle = [] { QTest::qWait(kWellUnderOneTickMs); };
+    const QJsonObject joins{{"sid", "a"}, {"callsign", "WB8YKH"}, {"grid_square", "EN91"}};
+    const QJsonObject freq{{"sid", "a"}, {"freq", 14236000}};
+    const QJsonObject over{{"sid", "a"}, {"mode", "RADEV2"}, {"transmitting", true},
+                           {"last_tx", "2026-12-28T21:11:00+00:00"}};
+    const QJsonObject hearsUs{{"sid", "a"}, {"receiver_callsign", "WB8YKH"},
+                              {"callsign", "N0CALL"}, {"mode", "RADEV2"}, {"snr", 7}};
+    const auto event = [](const char* name, const QJsonObject& data) {
+        return QJsonValue(QJsonArray{name, data});
+    };
+
+    server.sendBulk({event("new_connection", joins), event("freq_change", freq),
+                     event("tx_report", over), event("rx_report", hearsUs)});
+    settle();
+    report("the roster lists a station", client.stations().contains("a"));
+    report("an over in the roster is not a new one", heard.isEmpty());
+    report("the server's time of the last over is kept",
+           client.stations().value("a").lastTxTime
+               == QDateTime::fromString("2026-12-28T21:11:00Z", Qt::ISODate));
+    report("the roster does not make a station active", !client.stations().value("a").lastRxTime.isValid());
+    const auto before = spots.size();
+
+    server.sendBulk({event("tx_report", over), event("rx_report", hearsUs)});
+    settle();
+    report("an over in a later bundle is live", spots.size() == before + 2, QString::number(spots.size() - before));
+    report("and says who hears this station",
+           heard.size() == 1 && heard.at(0).at(0) == "WB8YKH" && heard.at(0).at(1) == 7);
+    report("a receiving station is active", client.stations().value("a").lastRxTime.isValid());
+
+    QJsonObject hearsOther = hearsUs;
+    hearsOther["callsign"] = "K4BQP";
+    server.send("rx_report", hearsOther);
+    settle();
+    report("someone else being heard is not this station", heard.size() == 1);
+
+    server.clear();
+    client.requestQsy("a", 14.24);
+    settle();
+    report("asks one station to move",
+           server.events("qsy_request") == QList<QJsonObject>{QJsonObject{
+               {"dest_sid", "a"}, {"message", ""}, {"frequency", 14240000}, {"sideband", "USB"}}},
+           dump(server.events("qsy_request")));
+
+    server.send("qsy_request", {{"callsign", "wb8ykh"}, {"frequency", 14240000}, {"message", " come\nover "}});
+    server.send("qsy_request", {{"callsign", "<b>x</b>"}, {"frequency", 14240000}});
+    server.send("qsy_request", {{"callsign", "WB8YKH"}, {"frequency", 0}});
+    settle();
+    report("a request to move comes through, cleaned",
+           asked.size() == 1 && asked.at(0).at(0) == "WB8YKH" && asked.at(0).at(1) == 14.24
+               && asked.at(0).at(2) == "come over");
+
+    client.disableReporting();
+    server.send("rx_report", hearsUs);
+    settle();
+    report("nothing is announced once reporting is off", heard.size() == 1);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -295,6 +370,7 @@ int main(int argc, char** argv)
 
     testCallsignRule();
     testRadeV2();
+    testIncoming();
 
     std::printf("%s: %d failure(s)\n", g_failed ? "FAILED" : "passed", g_failed);
     return g_failed ? 1 : 0;

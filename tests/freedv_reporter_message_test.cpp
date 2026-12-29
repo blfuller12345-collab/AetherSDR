@@ -15,6 +15,8 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCheckBox>
+#include <QDateTime>
 #include <QDialog>
 #include <QFile>
 #include <QImage>
@@ -22,6 +24,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QTableView>
 #include <QTest>
 
 #include <cstdio>
@@ -331,6 +334,43 @@ void testBandButtonsTakeTabFocusOnly()
     report("band buttons take focus from Tab, not from a click", tabOnly);
 }
 
+// Active: on the air or receiving someone in the last five minutes.
+void testActiveFilter()
+{
+    resetSettings();
+    FreeDvReporterDialog dlg;
+    auto* check = dlg.findChild<QCheckBox*>(QStringLiteral("fdvReporterActiveCheck"));
+    auto* table = dlg.findChild<QTableView*>();
+    report("the Active box exists", check != nullptr && table != nullptr);
+    if (!check || !table) return;
+
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    const auto add = [&dlg](const char* sid, const auto& set) {
+        FreeDvClient::StationInfo info;
+        info.callsign = QString::fromLatin1(sid);
+        info.freqMhz = 14.236;
+        info.status = QStringLiteral("RX");
+        set(info);
+        dlg.onStationUpdated(info.callsign, info);
+    };
+    add("W1IDLE", [](auto&) {});
+    add("W1OLD", [&](auto& i) { i.lastTxTime = now.addSecs(-3600); });
+    add("W1TX", [](auto& i) { i.status = QStringLiteral("TX"); });
+    add("W1SENT", [&](auto& i) { i.lastTxTime = now.addSecs(-60); });
+    add("W1HEARS", [&](auto& i) { i.lastRxTime = now.addSecs(-60); });
+
+    report("every station is listed at first", table->model()->rowCount() == 5);
+    check->setChecked(true);
+    report("Active leaves the active ones", table->model()->rowCount() == 3,
+           QString::number(table->model()->rowCount()));
+    add("W1IDLE", [](auto& i) { i.status = QStringLiteral("TX"); });
+    report("a station that starts to transmit joins them", table->model()->rowCount() == 4);
+
+    FreeDvReporterDialog again;
+    auto* restored = again.findChild<QCheckBox*>(QStringLiteral("fdvReporterActiveCheck"));
+    report("the choice is remembered", restored && restored->isChecked());
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -357,6 +397,7 @@ int main(int argc, char** argv)
     testMessageMenuIsOpaque();
     testMinimumFitsBandRow();
     testBandButtonsTakeTabFocusOnly();
+    testActiveFilter();
 
     std::printf("\n%s\n",
                 g_failed == 0

@@ -2044,6 +2044,18 @@ private:
     NetScheduler* m_netScheduler{nullptr};
     NetScheduleService* m_netService{nullptr};
     NetReminderBanner* m_netReminderBanner{nullptr};
+#ifdef HAVE_WEBSOCKETS
+    void showQsyRequest(const QString& callsign, double freqMhz, const QString& message);
+    void tuneToFreeDvStation(double freqMhz);
+    NetReminderBanner* m_qsyBanner{nullptr};
+#ifdef AETHER_ENABLE_RADE_V2
+    QString heardByText() const;
+#endif
+#endif
+#ifdef AETHER_ENABLE_RADE_V2
+    void showHeardBy();
+    QHash<QString, int> m_heardBy;  // station → SNR, of the last over
+#endif
     QSystemTrayIcon* m_trayIcon{nullptr};
     QPointer<Ax25HfPacketDecodeDialog> m_ax25HfPacketDecodeDialog;
 #ifdef AETHER_ASR_ENABLED

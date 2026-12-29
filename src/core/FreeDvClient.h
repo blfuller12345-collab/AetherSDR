@@ -40,6 +40,7 @@ public:
         QString  message;
         QString  status;           // "RX", "TX", or ""
         QDateTime lastTxTime;
+        QDateTime lastRxTime;      // it last reported receiving a station
         QString  rxCallsign;
         float    snr{-99.0f};
         QDateTime lastUpdate;
@@ -97,6 +98,10 @@ signals:
     // to enable its message field, since updateMessage() only reaches the
     // server while reporting is active (#4231).
     void reportingStateChanged(bool enabled);
+    // While reporting: `station` decoded this station's callsign.
+    void heardBy(const QString& station, int snrDb);
+    // While reporting: `callsign` asks this station to move to freqMhz.
+    void qsyRequested(const QString& callsign, double freqMhz, const QString& message);
 
 public slots:
     // Defer QWebSocket + timer construction to the worker thread (#1929) —
@@ -115,6 +120,8 @@ public slots:
     // server learns the mode of a station that has not transmitted yet.
     void reportTxState(bool transmitting);
     void updateMessage(const QString& message);
+    // Asks one station to move to freqMhz. The server confirms nothing.
+    void requestQsy(const QString& sid, double freqMhz, const QString& message = QString());
 
     // Feed live SNR from RadeV2Controller::snrChanged — throttled to 1 s by internal timer.
     void updateRxSnr(float snrDb);
@@ -144,6 +151,7 @@ private:
     void onTxReport(const QJsonObject& data);
     void onRemoveConnection(const QJsonObject& data);
     void onBulkUpdate(const QJsonArray& pairs);
+    void onQsyRequest(const QJsonObject& data);
 
     void sendEvent(const QString& name, const QJsonObject& data);
     void sendFreqChange(double freqMhz);

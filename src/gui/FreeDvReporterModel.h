@@ -36,6 +36,13 @@ public:
     // RX and Msg are stamped and expire after their respective timeouts.
     enum class HighlightType { None, RX, Msg };
 
+    enum Role {
+        SidRole = Qt::UserRole + 1,
+        // On the air or receiving a station now or in the last kActiveSec.
+        ActiveRole
+    };
+    static constexpr int kActiveSec = 300;
+
     explicit FreeDvReporterModel(QObject* parent = nullptr);
 
     int rowCount(const QModelIndex& parent = {}) const override;

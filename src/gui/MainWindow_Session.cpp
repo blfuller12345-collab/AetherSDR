@@ -70,6 +70,7 @@
 #include "SpectrumWidget.h"
 #include "TitleBar.h"
 #include "UpdatesWindow.h"
+#include "WaveApplet.h"
 #include "core/AppSettings.h"
 #include "core/AutomationBridgeSettings.h"
 #include "core/AutomationServer.h"
@@ -1620,6 +1621,12 @@ void MainWindow::wireRadioModel()
                 m_appletPanel->phoneCwApplet()->setRadeActive(taken);
             }
         });
+        if (auto* wave = m_appletPanel ? m_appletPanel->waveApplet() : nullptr) {
+            connect(m_radeV2.get(), &RadeV2Controller::radioMicrophoneAudio,
+                    wave, [wave](const QByteArray& mono, int rate) {
+                wave->appendScopeSamples(mono, rate, /*tx=*/true);
+            });
+        }
         connect(m_radeV2.get(), &RadeV2Controller::unavailable, this, [this](const QString& reason) {
             statusBar()->showMessage(
                 tr("RAD2 is not available: the radio did not accept it (%1). Reconnect to try "

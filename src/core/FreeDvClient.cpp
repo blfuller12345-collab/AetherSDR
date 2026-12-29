@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSet>
 #include <chrono>
 #include <cmath>
 
@@ -299,6 +300,7 @@ void FreeDvClient::handleEvent(const QString& eventName, const QJsonObject& data
     else if (eventName == "tx_report")         onTxReport(data);
     else if (eventName == "remove_connection") onRemoveConnection(data);
     else if (eventName == "message_update")    onMessageUpdate(data);
+    else if (eventName == "qsy_request")       onQsyRequest(data);
     // Silently ignore: connection_successful, chat_*, etc.
 }
 
@@ -371,6 +373,15 @@ void FreeDvClient::onTxReport(const QJsonObject& data)
     if (!mode.isEmpty())
         info.mode = mode;
 
+    // The server's own time of the last over. The roster has it too, so that a
+    // station heard before this client connected does not look active now.
+    const QDateTime serverLastTx =
+        QDateTime::fromString(data["last_tx"].toString(), Qt::ISODate).toUTC();
+    if (serverLastTx.isValid()
+        && (!info.lastTxTime.isValid() || serverLastTx > info.lastTxTime)) {
+        info.lastTxTime = serverLastTx;
+    }
+
     // tx_report carries transmitting=true (on-air now) or transmitting=false
     // (mode metadata for a currently-RX station, or TX ended).
     const bool transmitting = data["transmitting"].toBool();
@@ -382,7 +393,9 @@ void FreeDvClient::onTxReport(const QJsonObject& data)
     if (info.status != QStringLiteral("RX Only")) {
         if (transmitting) {
             info.status     = QStringLiteral("TX");
-            info.lastTxTime = QDateTime::currentDateTimeUtc();
+            if (!serverLastTx.isValid()) {
+                info.lastTxTime = QDateTime::currentDateTimeUtc();
+            }
             info.lastUpdate = QDateTime::currentDateTimeUtc();
         } else if (info.status == QStringLiteral("TX")) {
             // Stop-TX: revert to RX. Applies to both live events and bulk_update
@@ -398,6 +411,8 @@ void FreeDvClient::onTxReport(const QJsonObject& data)
     // ── Spot path — live TX start with known freq and callsign only ───────
     if (!transmitting || m_inBulkUpdate) return;
     if (info.freqMhz <= 0.0 || info.callsign.isEmpty()) return;
+    // The operator knows about their own overs.
+    if (m_reportingEnabled && info.callsign.compare(m_myCallsign, Qt::CaseInsensitive) == 0) return;
 
     DxSpot spot;
     spot.dxCall      = info.callsign;
@@ -445,13 +460,52 @@ void FreeDvClient::onMessageUpdate(const QJsonObject& data)
 
 void FreeDvClient::onBulkUpdate(const QJsonArray& pairs)
 {
-    m_inBulkUpdate = true;
+    // The roster comes as one bulk_update, and live events then come in small
+    // ones too. What a bundle says of a station that joins in that same bundle is
+    // its state so far; the rest is happening now. (Found by OksaSDR, OH6OKSA.)
+    QSet<QString> joining;
     for (const auto& item : pairs) {
-        QJsonArray pair = item.toArray();
+        const QJsonArray pair = item.toArray();
+        if (pair.size() >= 2 && pair[0].toString() == QLatin1String("new_connection")) {
+            joining.insert(pair[1].toObject()["sid"].toString());
+        }
+    }
+    for (const auto& item : pairs) {
+        const QJsonArray pair = item.toArray();
         if (pair.size() < 2) continue;
-        handleEvent(pair[0].toString(), pair[1].toObject());
+        const QJsonObject data = pair[1].toObject();
+        m_inBulkUpdate = joining.contains(data["sid"].toString());
+        handleEvent(pair[0].toString(), data);
     }
     m_inBulkUpdate = false;
+}
+
+void FreeDvClient::onQsyRequest(const QJsonObject& data)
+{
+    // Written by another station and shown to the operator.
+    const QString callsign = data["callsign"].toString().trimmed().toUpper();
+    const double freqMhz = data["frequency"].toDouble() / 1.0e6;
+    if (!m_reportingEnabled || freqMhz <= 0.0 || callsign.size() > 32
+        || !isReportableCallsign(callsign)) {
+        return;
+    }
+    emit qsyRequested(callsign, freqMhz, data["message"].toString().simplified().left(100));
+}
+
+void FreeDvClient::requestQsy(const QString& sid, double freqMhz, const QString& message)
+{
+    if (!m_reportingEnabled || !m_connected.load() || sid.isEmpty() || freqMhz <= 0.0) return;
+    QString sideband;
+    {
+        QMutexLocker lock(&m_reportingModeMutex);
+        sideband = m_reportingSideband;
+    }
+    sendEvent("qsy_request", QJsonObject{
+        {"dest_sid",  sid},
+        {"message",   message},
+        {"frequency", qRound64(freqMhz * 1.0e6)},
+        {"sideband",  sideband}
+    });
 }
 
 void FreeDvClient::onRxReport(const QJsonObject& data)
@@ -472,7 +526,18 @@ void FreeDvClient::onRxReport(const QJsonObject& data)
         rxInfo.snr        = static_cast<float>(snr);
         rxInfo.rxCallsign = txCall;
         rxInfo.lastUpdate = QDateTime::currentDateTimeUtc();
+        // With neither, it changed frequency and hears nobody there yet.
+        if (!m_inBulkUpdate && !(txCall.isEmpty() && mode.isEmpty())) {
+            rxInfo.lastRxTime = rxInfo.lastUpdate;
+        }
         emit stationUpdated(sid, rxInfo);
+    }
+
+    if (!m_inBulkUpdate && m_reportingEnabled && !m_myCallsign.isEmpty()
+        && txCall.compare(m_myCallsign, Qt::CaseInsensitive) == 0
+        && isReportableCallsign(receiverCall)
+        && receiverCall.compare(m_myCallsign, Qt::CaseInsensitive) != 0) {
+        emit heardBy(receiverCall.toUpper(), qRound(snr));
     }
 
     // ── Spot path — requires TX callsign and known receiver frequency ─────

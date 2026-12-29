@@ -59,6 +59,8 @@ public:
     void deactivate();
 
     int sliceId() const { return m_sliceId; }
+    // This over is spoken into one of the radio's own microphone inputs.
+    bool isUsingRadioMicrophone() const { return !m_radioMicInput.isEmpty(); }
     bool isRegistered() const { return m_registered; }
     const QString& waveformName() const { return m_waveformName; }
 
@@ -83,6 +85,9 @@ signals:
     // RAD2 took the PC mic for transmit, or gave it back. It has it only while
     // its slice is the TX slice and the radio's mic source is the PC.
     void microphoneTaken(bool taken);
+
+    // The radio's microphone, mono float32 at 24 kHz, during an over that uses it.
+    void radioMicrophoneAudio(const QByteArray& mono, int sampleRate);
 
     // An over used one of the radio's microphone inputs and it was silent.
     void radioMicrophoneSilent(const QString& input);

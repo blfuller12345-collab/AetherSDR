@@ -21,6 +21,8 @@ public slots:
     void setRadeSnr(float snrDb);
     void setRadeFreqOffset(float hz);
     void setRadeCallsign(const QString& callsign);
+    // Who decodes this station, from FreeDV Reporter. Empty hides the line.
+    void setHeardBy(const QString& stations);
 
     // Caption rendered before the received-text field.
     //
@@ -36,6 +38,7 @@ private:
     QLabel*  m_callsignLabel{nullptr};
     QString  m_textCaption;            // empty = show the value bare
     QLabel*  m_offsetLabel{nullptr};
+    QLabel*  m_heardByLabel{nullptr};
     QWidget* m_dataRows{nullptr};
     QLabel*  m_inactiveLabel{nullptr};
 

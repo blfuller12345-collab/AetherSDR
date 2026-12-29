@@ -57,6 +57,10 @@ RAD2 transmits from the microphone selected in AetherSDR when the mic source is 
 
 When you unkey, the transmitter stays on for a fraction of a second while the end of your over goes out. That doesn't happen if you release a PTT connected to the radio itself, or if an interlock or time-out stops the transmission: transmit then ends at once, without the end-of-over signal.
 
+### See your transmit audio
+
+The **WAVE** panel shows the microphone RAD2 is encoding, whether it is the computer's or one of the radio's own inputs, with its peak level and a count of clipped samples. Lower the mic level if it clips.
+
 ### Profiles for RAD2
 
 RAD2 usually needs a lower mic level than SSB, and often a different power. Save a transmit profile and a microphone profile named `RAD2` in the [Profile Manager](./profile-management.md), and AetherSDR loads them when the TX slice goes to RAD2. When it leaves RAD2, AetherSDR loads the profiles you last used on that band.
@@ -117,6 +121,9 @@ FreeDV Reporter is the FreeDV community's live public map of who is on the air.
 - Turn on reporting in **SpotHub → FreeDV** with **Enable FreeDV Reporter reporting when RADE is active**, and set **Callsign** (or **Use radio**), **Grid Square** (or **Use GPS**) and **Station Msg**. Reporting doesn't start without a callsign and a grid square.
 - While RAD2 is on, your station is listed with its frequency and whether you are transmitting. A signal you receive is reported about once a second while AetherSDR is in sync with it, without a callsign until one has been decoded. Received text that isn't a callsign is shown in the applet but not reported as one.
 - **Tools → FreeDV Reporter...** opens the station list. Its **Message** field is the same setting as SpotHub's **Station Msg**, and it is disabled while reporting is off.
+- **Active** under the station list shows only stations that transmitted or received someone in the last 5 minutes.
+- Right-click a station to tune to it, or to **Ask … to Come to My Frequency**. If another station asks you, a notice shows the frequency, with **Tune Now** and **Dismiss**. It never tunes while you transmit.
+- While reporting is on, the RADE panel shows **Heard by** with the stations that decoded your callsign in your last over, and how strong you were there. The status bar repeats it after each over. Only stations that report to FreeDV Reporter can appear.
 
 See [SpotHub](./spothub.md) for the FreeDV spot feed.
 

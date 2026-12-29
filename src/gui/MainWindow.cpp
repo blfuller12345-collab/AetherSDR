@@ -1471,7 +1471,13 @@ MainWindow::MainWindow(QWidget* parent)
         // short time-window settings.  Each side-specific signal lacks
         // the tx flag, so the lambdas reintroduce it.
         connect(m_audio, &AudioEngine::txPostChainScopeReady,
-                wave, [wave](const QByteArray& mono, int sr) {
+                wave, [this, wave](const QByteArray& mono, int sr) {
+#ifdef AETHER_ENABLE_RADE_V2
+            // The radio's microphone is on the scope; see MainWindow_Session.cpp.
+            if (m_radeV2 && m_radeV2->isUsingRadioMicrophone()) { return; }
+#else
+            Q_UNUSED(this)
+#endif
             wave->appendScopeSamples(mono, sr, /*tx=*/true);
         }, Qt::QueuedConnection);
         connect(m_audio, &AudioEngine::rxPostChainScopeReady,

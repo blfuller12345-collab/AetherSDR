@@ -55,6 +55,8 @@ signals:
     // Emitted on a station row double-click; MainWindow tunes the active
     // slice and forces RADE mode (#4125).
     void tuneRequested(double freqMhz);
+    // The operator asks this station to move to the RAD2 slice's frequency.
+    void qsyRequested(const QString& sid, const QString& callsign);
 
 private slots:
     void onSliceFrequencyChanged(double mhz);
@@ -70,6 +72,7 @@ private:
     void persistSettings() const;
     void restoreSettings();
     void commitMessage();
+    void showStationMenu(const QPoint& pos);
 
 public:
     // Total number of band filter buttons (10 named bands + "All").
@@ -94,6 +97,8 @@ private:
     QLineEdit*     m_msgEdit{nullptr};
     QPushButton*   m_msgSendBtn{nullptr};
     QCheckBox*     m_trackCheck{nullptr};
+    QCheckBox*     m_activeCheck{nullptr};
+    bool           m_reportingActive{false};
     QRadioButton*  m_bandRadio{nullptr};
     QRadioButton*  m_freqRadio{nullptr};
     QButtonGroup*  m_bandGroup{nullptr};
