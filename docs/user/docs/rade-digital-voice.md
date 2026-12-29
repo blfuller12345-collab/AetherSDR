@@ -120,7 +120,7 @@ FreeDV Reporter is the FreeDV community's live public map of who is on the air.
 
 - Turn on reporting in **SpotHub → FreeDV** with **Enable FreeDV Reporter reporting when RADE is active**, and set **Callsign** (or **Use radio**), **Grid Square** (or **Use GPS**) and **Station Msg**. Reporting doesn't start without a callsign and a grid square.
 - While RAD2 is on, your station is listed with its frequency and whether you are transmitting. A signal you receive is reported about once a second while AetherSDR is in sync with it, without a callsign until one has been decoded. Received text that isn't a callsign is shown in the applet but not reported as one.
-- **Tools → FreeDV Reporter...** opens the station list. Its **Message** field is the same setting as SpotHub's **Station Msg**, and it is disabled while reporting is off.
+- **Tools → FreeDV Reporter...** opens the station list. Its **Message** field is the same setting as SpotHub's **Station Msg**, and it is disabled while reporting is off. Distances are in miles or kilometers, as your computer's region setting has them.
 - **Active** under the station list shows only stations that transmitted or received someone in the last 5 minutes.
 - Right-click a station to tune to it, or to **Ask … to Come to My Frequency**. If another station asks you, a notice shows the frequency, with **Tune Now** and **Dismiss**. It never tunes while you transmit.
 - While reporting is on, the RADE panel shows **Heard by** with the stations that decoded your callsign in your last over, and how strong you were there. The status bar repeats it after each over. Only stations that report to FreeDV Reporter can appear.

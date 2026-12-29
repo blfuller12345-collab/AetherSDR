@@ -1,6 +1,7 @@
 #ifdef HAVE_WEBSOCKETS
 
 #include "FreeDvReporterModel.h"
+#include "DistanceBearingText.h"
 #include "core/MaidenheadLocator.h"
 #include "core/ThemeManager.h"
 
@@ -76,7 +77,8 @@ QVariant FreeDvReporterModel::data(const QModelIndex& index, int role) const
             return info.gridSquare;
         case Km:
             if (role == Qt::UserRole) return row.km;
-            return row.km < 0 ? QStringLiteral("---") : QString::number(row.km);
+            return row.km < 0 ? QStringLiteral("---")
+                              : QString::number(localeUsesMiles() ? qRound(row.km * 0.621371) : row.km);
         case Hdg:
             if (role == Qt::UserRole) return row.hdg;
             return row.hdg < 0 ? QStringLiteral("---") : QString::number(row.hdg);
@@ -141,7 +143,7 @@ QVariant FreeDvReporterModel::headerData(int section, Qt::Orientation orientatio
     switch (section) {
     case Callsign:   return QStringLiteral("Callsign");
     case Locator:    return QStringLiteral("Locator");
-    case Km:         return QStringLiteral("km");
+    case Km:         return localeUsesMiles() ? QStringLiteral("mi") : QStringLiteral("km");
     case Hdg:        return QStringLiteral("Hdg");
     case Version:    return QStringLiteral("Version");
     case MHz:        return QStringLiteral("MHz");
