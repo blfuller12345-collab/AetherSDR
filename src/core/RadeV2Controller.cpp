@@ -321,6 +321,9 @@ void RadeV2Controller::activate(int sliceId)
     });
     connect(m_engine, &RADEV2Engine::modulatedAudioReady, this,
             [this, name](const std::vector<float>& mono) {
+        // What a stalled codec still held for an earlier over, its end-of-over
+        // included, must not go out in this one.
+        if (m_codecOver != m_over) { return; }
         m_radio.submitWaveformAudio(name, WaveformAudioPath::Transmit, mono);
     });
     // §7.1 T3: the codec, not the PTT hook, starts the drain, because only the
@@ -331,10 +334,14 @@ void RadeV2Controller::activate(int sliceId)
     // Only for the over being ended: a codec that stalled past the deadline can
     // report the old tail after the operator has keyed again.
     connect(m_engine, &RADEV2Engine::txTailQueued, this, [this] {
-        if (m_unkeyPending) { request(WaveformSessionRequest::Action::EndTx); }
+        if (m_unkeyPending && m_codecOver == m_over) {
+            request(WaveformSessionRequest::Action::EndTx);
+        }
     });
     connect(m_engine, &RADEV2Engine::txTailComplete, this, [this] {
-        if (m_unkeyPending) { request(WaveformSessionRequest::Action::TailComplete); }
+        if (m_unkeyPending && m_codecOver == m_over) {
+            request(WaveformSessionRequest::Action::TailComplete);
+        }
     });
 
     connect(m_engine, &RADEV2Engine::syncChanged, this, &RadeV2Controller::syncChanged);
@@ -572,9 +579,12 @@ void RadeV2Controller::beginOver()
     m_radioMicSamples = 0;
     // flush() is terminal inside the codec, so a new over resets it (§7.1 T9).
     RADEV2Engine* engine = m_engine;
-    QMetaObject::invokeMethod(engine, [engine, radioMic] {
+    QMetaObject::invokeMethod(engine, [this, engine, radioMic, over = ++m_over] {
         engine->setRadioMicrophone(radioMic);
         engine->beginTx();
+        // Reported in order with the audio, so everything from before it arrives first.
+        QMetaObject::invokeMethod(this, [this, over] { m_codecOver = over; },
+                                  Qt::QueuedConnection);
     }, Qt::QueuedConnection);
 }
 

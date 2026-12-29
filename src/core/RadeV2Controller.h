@@ -138,6 +138,10 @@ private:
     QString m_radioMicInput;
     float m_radioMicPeak{0.0f};
     int m_radioMicSamples{0};
+    // Overs are numbered, because a stalled codec can still be in an earlier one when
+    // the operator keys again. m_codecOver is the last one it has begun.
+    quint64 m_over{0};
+    quint64 m_codecOver{0};
     bool m_radioKeyed{false};  // the radio has reported TRANSMITTING for this over
     bool m_unkeyPending{false};
     // Fenced to the over whose tail is draining; see TransmitModel::PttRelease.
