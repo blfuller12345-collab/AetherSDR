@@ -6055,10 +6055,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
     if (m_backend && tx && m_txOwnedByUs && isRadioUnkeying() && !micOnlyModeRefusal().isEmpty()) {
         // Keyed now, a FLEX-8400 takes the audio but stays in UNKEY_REQUESTED, so nothing
         // could tell this over from the last. It is READY within about 80 ms.
-        constexpr qint64 kLongestWaitMs = 1000;  // as in RadeV2Controller::checkTxClock()
-        const SliceModel* slice = txSlice();
-        m_deferredKeyOn = DeferredKeyOn{operation, commandEpoch, source,
-                                        slice ? slice->sliceId() : -1, txMonotonicMs() + kLongestWaitMs};
+        m_deferredKeyOn = DeferredKeyOn{operation, commandEpoch, source};
     } else if (m_backend) {
         if (request && !tx) {
             // A short queued on/off retains this producer's authority until
@@ -6084,10 +6081,7 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
 // A release, a stop or a newer command ends the wait. So does what would refuse the key now.
 bool RadioModel::deferredKeyOnStands() const
 {
-    const SliceModel* slice = txSlice();
-    return m_deferredKeyOn && slice && slice->sliceId() == m_deferredKeyOn->sliceId
-        && txMonotonicMs() < m_deferredKeyOn->expiresMs
-        && m_deferredKeyOn->commandEpoch == m_txCommandEpoch
+    return m_deferredKeyOn && m_deferredKeyOn->commandEpoch == m_txCommandEpoch
         && m_backend && m_txOwnedByUs && m_transmitModel.isTransmitting()
         && m_deferredKeyOn->operation.permitsDispatch(txMonotonicMs())
         && !micOnlyModeRefusal().isEmpty()

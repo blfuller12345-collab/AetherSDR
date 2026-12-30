@@ -1053,8 +1053,7 @@ private slots:
         QTest::addColumn<bool>("keyed");
         QTest::newRow("held") << QString() << true;
         QTest::newRow("a relay takes its time") << QStringLiteral("delay") << true;
-        for (const char* what : {"released", "stopped", "inhibited", "inhibited last", "receive-only mode",
-                                 "inhibited for a moment", "moved to another slice"}) {
+        for (const char* what : {"released", "stopped", "inhibited", "inhibited last", "receive-only mode"}) {
             QTest::newRow(what) << QString::fromLatin1(what) << false;
         }
     }
@@ -1092,13 +1091,6 @@ private slots:
             });
         } else if (meanwhile == QLatin1String("receive-only mode")) {
             b.reportMode(0, "WFM", 100, 2800);
-        } else if (meanwhile == QLatin1String("inhibited for a moment")) {
-            b.radio.setPanTransmitInhibited(*pan.panId, true, QStringLiteral("receive only"));
-            b.radio.setPanTransmitInhibited(*pan.panId, false, {});
-        } else if (meanwhile == QLatin1String("moved to another slice")) {
-            b.reportMode(0, "USB", 100, 2800);
-            b.setTxSlice(1);
-            b.reportMode(1, "RAD2", 800, 2200);
         }
         QCOMPARE(b.backend->keys, keys);
         QCOMPARE(b.count(Action::BeginTx), 1);

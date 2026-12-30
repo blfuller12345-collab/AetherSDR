@@ -255,8 +255,6 @@ public:
     // Unkey requested but not yet settled: RF can still be up, although
     // isRadioTransmitting() is already false.
     bool  isRadioUnkeying() const { return m_interlockState == QLatin1String("UNKEY_REQUESTED"); }
-    // What the held key-on was for is gone. It must not go out if it becomes possible again.
-    void  dropDeferredKeyOn() { m_deferredKeyOn.reset(); }
     // Only a fresh radio idle report after this stop leaves the queue confirms it.
     quint64 stopTuneForRestore();
     bool tuneStopConfirmed(quint64 receipt) const;
@@ -2688,8 +2686,6 @@ private:
         TxCoordinator::Operation operation;
         quint64 commandEpoch;
         TransmitModel::PttSource source;
-        int sliceId;  // the TX slice it was meant for
-        qint64 expiresMs;
     };
     std::optional<DeferredKeyOn> m_deferredKeyOn;
     bool deferredKeyOnStands() const;
