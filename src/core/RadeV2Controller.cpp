@@ -439,6 +439,7 @@ void RadeV2Controller::activate(int sliceId)
     m_interlockConn = connect(&m_radio, &RadioModel::ownInterlockStateReported, this,
                               &RadeV2Controller::onInterlock);
     m_txInhibitConn = connect(&m_radio, &RadioModel::panTransmitInhibitChanged, this, [this] {
+        if (transmitInhibited()) { dropWaitingOver(); }
         if (m_unkeyPending && transmitInhibited()) {
             cancelOver(QStringLiteral("transmit is inhibited"));
         }
@@ -587,7 +588,7 @@ void RadeV2Controller::updateTxRouting()
     m_ownsTx = owns;
 
     if (!owns) {
-        m_overWaiting = false;
+        dropWaitingOver();
         m_radio.transmitModel().clearPttOffHook();
         if (m_txActive) {
             // Transmit moved away mid-over. The far end loses the end-of-over;
@@ -621,6 +622,13 @@ void RadeV2Controller::updateTxRouting()
         // The end-of-over never delays a safety unkey (Principle VI).
         if (transmitInhibited()) { cancelOver(QStringLiteral("transmit is inhibited")); }
     });
+}
+
+// The model holds the key-on itself, so both waits end here. Kept, it could go out on another
+// slice, or after an inhibit that came and went, with no new press.
+void RadeV2Controller::dropWaitingOver()
+{
+    if (std::exchange(m_overWaiting, false)) { m_radio.dropDeferredKeyOn(); }
 }
 
 bool RadeV2Controller::transmitInhibited() const
@@ -838,7 +846,7 @@ void RadeV2Controller::deactivate()
     disconnect(m_moxConn);
     disconnect(m_interlockConn);
     disconnect(m_txInhibitConn);
-    m_overWaiting = false;
+    dropWaitingOver();
     if (m_txActive || m_unkeyPending) {
         // Leaving RAD2 mid-over (a mode change, a disconnect) would otherwise leave
         // the host answering the radio, and a held unkey with nothing to release it.

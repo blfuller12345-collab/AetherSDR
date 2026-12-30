@@ -130,6 +130,7 @@ private:
     void holdUnkey();
     void onReadyToUnkey();
     void cancelOver(const QString& reason);
+    void dropWaitingOver();
     bool transmitInhibited() const;
     bool tuning() const;
     void setRawMicrophoneContext(const TxCoordinator::Context& context);
