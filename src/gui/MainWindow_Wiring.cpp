@@ -3469,11 +3469,35 @@ void MainWindow::finishProfileLoadRecovery()
     m_profileLoadPendingFftYpixels.clear();
     m_profileLoadPanDimensionsSettlingUntilMs.clear();
     reacquireNoiseFloorLocksAfterProfileLoad();
+    restoreTxSliceAfterProfileLoad();
 #ifdef HAVE_WEBSOCKETS
     if (tciServer()) {
         tciServer()->rearmDaxForProfileLoad();
     }
 #endif
+}
+
+// A global profile saved while no slice had TX comes back the same way. While it loads, the
+// write hold also drops the claim made for a slice that arrives with TX and then loses it.
+// Without a TX slice the radio can't transmit, and nothing that follows it knows the band.
+void MainWindow::restoreTxSliceAfterProfileLoad()
+{
+    if (m_shuttingDown || !m_radioModel.isConnected() || !m_radioModel.usesFlexCommandPlane()
+        || m_radioModel.txSlice() || m_radioModel.isRadioTransmitting()) {
+        return;
+    }
+    SliceModel* target = m_radioModel.slice(m_activeSliceId);
+    if (!target || target->isDiversityChild()) {
+        // The second antenna of a diversity pair only receives.
+        const auto slices = m_radioModel.slices();
+        const auto it = std::find_if(slices.cbegin(), slices.cend(),
+                                     [](const SliceModel* s) { return s && !s->isDiversityChild(); });
+        target = it == slices.cend() ? nullptr : *it;
+    }
+    if (!target) { return; }
+    qCInfo(lcProtocol).noquote() << "MainWindow: the profile left no slice with TX; giving it to slice"
+                                 << target->letter();
+    target->setTxSlice(true);
 }
 
 void MainWindow::runProfileLoadRecoveryPass(const QString& profileType,

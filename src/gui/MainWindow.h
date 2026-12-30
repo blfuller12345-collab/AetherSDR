@@ -2390,6 +2390,7 @@ private:
     void recoverUnconfirmedProfileLoad(const QString& profileType, const QString& profileName,
                                        bool sameSession);
     void finishProfileLoadRecovery();
+    void restoreTxSliceAfterProfileLoad();
     void runProfileLoadRecoveryPass(const QString& profileType, const QString& profileName,
                                     bool rearmDaxIq, bool resetDaxRxStreams);
     void requestPanDimensionsForRadio(const QString& panId,
