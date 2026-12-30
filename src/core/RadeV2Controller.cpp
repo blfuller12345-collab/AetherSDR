@@ -622,6 +622,7 @@ void RadeV2Controller::onReadyToUnkey()
 {
     if (!m_unkeyPending) { return; }
     m_unkeyDeadline.stop();
+    m_txClockWatch.stop();
     m_unkeyPending = false;
     m_txActive = false;
     reportRadioMicrophone();
@@ -642,6 +643,7 @@ void RadeV2Controller::cancelOver(const QString& reason)
 {
     m_txActive = false;  // first: the release below reports transmit off again
     reportRadioMicrophone();
+    m_txClockWatch.stop();  // or its misses would count against the next over
     setRawMicrophoneContext({});
     request(WaveformSessionRequest::Action::CancelTx, reason);
     onReadyToUnkey();  // no-op if the host answered the cancel; covers a closed session
@@ -699,7 +701,6 @@ void RadeV2Controller::deactivate()
     disconnect(m_moxConn);
     disconnect(m_interlockConn);
     disconnect(m_txInhibitConn);
-    const bool wasKeyed = m_txActive;
     if (m_txActive || m_unkeyPending) {
         // Leaving RAD2 mid-over (a mode change, a disconnect) would otherwise leave
         // the host answering the radio, and a held unkey with nothing to release it.
@@ -728,9 +729,12 @@ void RadeV2Controller::deactivate()
             stopped->release();
         }, Qt::QueuedConnection);
         // This wait stops every timer that could unkey, so a stalled codec must not
-        // start it with the transmitter up.
+        // start it with the transmitter up, whichever slice it is on. Only another
+        // client's transmission is left alone.
         if (!stopped->tryAcquire(1, kUnkeyDeadlineMs)) {
-            if (wasKeyed) { m_radio.cancelLocalTransmit(); }
+            if (!m_radio.isRadioTransmitting() || m_radio.txOwnedByUs()) {
+                m_radio.cancelLocalTransmit();
+            }
             stopped->acquire();
         }
         if (m_thread) {
