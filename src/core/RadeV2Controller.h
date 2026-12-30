@@ -77,6 +77,9 @@ signals:
     // An over was stopped because the radio did not ask for its audio.
     void overNotClocked();
 
+    // The radio was already transmitting when RAD2 took it, and was stopped.
+    void transmissionStopped();
+
     // The codec could not start on a slice in RAD2, which goes back to the mode it had.
     void codecFailed();
 
@@ -148,6 +151,7 @@ private:
     bool m_ownsTx{false};  // the RAD2 slice is the TX slice
     bool m_micTaken{false};  // as last sent by microphoneTaken()
     bool m_txActive{false};
+    bool m_overWaiting{false};  // keyed while the radio still ends the last over
     // This over's radio microphone input; empty when it uses the PC mic.
     QString m_radioMicInput;
     float m_radioMicPeak{0.0f};
