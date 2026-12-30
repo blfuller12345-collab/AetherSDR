@@ -123,6 +123,10 @@ public slots:
     // Asks one station to move to freqMhz. The server confirms nothing.
     void requestQsy(const QString& sid, double freqMhz, const QString& message = QString());
 
+    // The radio transmits something other than our over, TUNE or another slice, and
+    // receives nothing: the last report must not be repeated meanwhile.
+    void setReceiveBlanked(bool blanked);
+
     // Feed live SNR from RadeV2Controller::snrChanged — throttled to 1 s by internal timer.
     void updateRxSnr(float snrDb);
     void updateRxSynced(bool synced);
@@ -183,6 +187,7 @@ private:
     float   m_lastSnr{-99.0f};
     bool    m_radeSynced{false};
     bool    m_transmitting{false};
+    bool    m_receiveBlanked{false};
     QString m_rxCallsign;
 
     std::atomic<bool> m_connected{false};

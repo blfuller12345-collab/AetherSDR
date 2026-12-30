@@ -36,9 +36,11 @@
 
 
 #include <complex>
+#include <functional>
 #include <span>
 #include <vector>
 
+#include <QByteArray>
 #include <QHostAddress>
 #include <QObject>
 #include <QtGlobal>
@@ -84,6 +86,15 @@ public:
     void close();
     bool isOpen() const;
     quint16 boundPort() const;
+
+    // One datagram and the address it came from: what the socket's reader does with
+    // each packet it receives. Tests call it directly.
+    void ingest(const QByteArray& data, const QHostAddress& sender);
+
+    // Set before open(): outbound packets go to `sink`, and open() makes no socket and
+    // returns the port it was asked for.
+    using PacketSink = std::function<bool(const QByteArray&)>;
+    void setPacketSinkForTest(PacketSink sink);
 
     // The id from `waveform create`. Nothing is accepted until this is set, and
     // setting it resets the settle window and the sequence tracker.
@@ -179,7 +190,7 @@ public:
     // mismatch, and so does receiving nothing at all. Counting the three
     // separately is what tells them apart.
     struct Stats {
-        quint64 datagrams      = 0;   // everything the socket handed us
+        quint64 datagrams      = 0;   // every datagram ingested
         quint64 accepted       = 0;   // matched the stream id and parsed
         quint64 samples        = 0;   // complex samples emitted
         quint64 wrongStream    = 0;   // some other stream on our port
@@ -197,7 +208,7 @@ signals:
     // One packet's worth of demodulated passband, already conjugated (§7.1 X2)
     // and ready for the modem. 128 complex samples at 24 kHz in the measured
     // case, but the size is whatever arrived — nothing downstream should assume
-    // a fixed block.
+    // a fixed block. A packet the network lost is a block of silence.
     void rxPassband(const std::vector<std::complex<float>>& block);
 
     // First accepted packet after a (re)registration. The point where the

@@ -1655,6 +1655,11 @@ void MainWindow::wireRadioModel()
                 tr("RAD2 heard nothing from the radio's %1 input. Check the mic, or set the mic "
                    "source to PC to use the computer's.").arg(input), 15000);
         });
+        connect(m_radeV2.get(), &RadeV2Controller::codecFailed, this, [this] {
+            statusBar()->showMessage(
+                tr("RAD2 could not start, so the slice left it. Restart AetherSDR if this happens "
+                   "again."), 15000);
+        });
         connect(m_radeV2.get(), &RadeV2Controller::overNotClocked, this, [this] {
             statusBar()->showMessage(
                 tr("RAD2 stopped transmitting: the radio isn't asking for audio. Another program "
