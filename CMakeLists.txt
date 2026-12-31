@@ -1775,6 +1775,7 @@ set(MODEL_SOURCES
     src/models/UsbCableModel.cpp
     src/models/CquamModel.cpp
     src/models/TxLinearityModel.cpp
+    src/models/DiversityModel.cpp
     src/models/OnAirMonitor.cpp
     src/models/TxLinearityRun.cpp
     src/models/DaxIqChannelLease.cpp
