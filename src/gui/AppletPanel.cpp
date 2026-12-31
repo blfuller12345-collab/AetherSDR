@@ -53,6 +53,7 @@
 #include "MemoryButtonsApplet.h"
 #include "ProfileSwitcherApplet.h"
 #include "HealthApplet.h"
+#include "SatelliteApplet.h"
 #include "KiwiSdrApplet.h"
 #ifdef HAVE_RADE_V2
 #include "RadeApplet.h"
@@ -66,6 +67,8 @@
 #include <QWidgetAction>
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QDir>
+#include <QFileInfo>
 #include <QLabel>
 #include <QMenu>
 #include "core/AppSettings.h"
@@ -173,7 +176,7 @@ constexpr int kStackBottomMargin = 8;
 } // namespace
 
 const QStringList AppletPanel::kDefaultOrder = {
-    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "MEM", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK"
+    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "MEM", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK", "SAT"
 };
 
 // ── Drop-aware scroll area ──────────────────────────────────────────────────
@@ -1184,6 +1187,13 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_healthApplet = new HealthApplet;
     m_appletOrder.append(makeEntry("HLTH", "Antenna Health", m_healthApplet, false, m_drawer, m_drawerLayout));
 
+    m_satelliteApplet = new SatelliteApplet;
+    // Fetched orbit elements and the user's own satellites.json live beside the settings.
+    m_satelliteApplet->setFolder(
+        QFileInfo(AppSettings::instance().filePath()).absoluteDir().filePath(QStringLiteral("satellites")));
+    m_appletOrder.append(makeEntry("SAT", "Satellite Passes", m_satelliteApplet, false,
+                                   m_drawer, m_drawerLayout));
+
     m_agApplet = new AntennaGeniusApplet;
     {
         auto entry = makeEntry("AG", "Antenna Genius", m_agApplet, false,
@@ -1562,6 +1572,7 @@ QList<AppletPanel::AppletCatalogEntry> AppletPanel::appletCatalog() const
         {QStringLiteral("MQTT"),  QStringLiteral("Integration")},
         {QStringLiteral("RADE"),  QStringLiteral("Integration")},
         {QStringLiteral("CLOCK"), QStringLiteral("Station")},
+        {QStringLiteral("SAT"),   QStringLiteral("Station")},
         {QStringLiteral("PROF"),  QStringLiteral("Station")},
         {QStringLiteral("MEM"),   QStringLiteral("Station")},
     };

@@ -75,6 +75,7 @@ class MeterApplet;
 class MemoryButtonsApplet;
 class ProfileSwitcherApplet;
 class HealthApplet;
+class SatelliteApplet;
 class MqttApplet;
 class KiwiSdrApplet;
 class FavoritesPickerDialog;
@@ -184,6 +185,7 @@ public:
     ProfileSwitcherApplet* profileSwitcherApplet() { return m_profApplet; }
     MemoryButtonsApplet* memoryButtonsApplet() { return m_memoryButtonsApplet; }
     HealthApplet* healthApplet() { return m_healthApplet; }
+    SatelliteApplet* satelliteApplet() { return m_satelliteApplet; }
     KiwiSdrApplet* kiwiSdrApplet() { return m_kiwiSdrApplet; }
 #ifdef HAVE_RADE_V2
     RadeApplet*   radeApplet()   { return m_radeApplet; }
@@ -500,6 +502,7 @@ private:
     ProfileSwitcherApplet* m_profApplet{nullptr};
     MemoryButtonsApplet* m_memoryButtonsApplet{nullptr};
     HealthApplet* m_healthApplet{nullptr};
+    SatelliteApplet* m_satelliteApplet{nullptr};
     KiwiSdrApplet* m_kiwiSdrApplet{nullptr};
 #ifdef HAVE_RADE_V2
     RadeApplet*  m_radeApplet{nullptr};

@@ -1443,6 +1443,7 @@ set(CORE_SOURCES
     src/core/PropForecastClient.cpp
     src/core/SatelliteLocal.cpp           # satellite passes and Doppler (RFC #8282)
     src/core/SatelliteElementsStore.cpp   # public orbit-element cache
+    src/core/SatelliteSettings.cpp        # the satellite feature's own settings object
     src/core/satcore/satcore.cpp          # SGP4, plain C++17
     src/core/PskReporterClient.cpp
     src/core/LocationAddressResolver.cpp
@@ -2039,6 +2040,7 @@ set(GUI_SOURCES
     src/gui/AntennaGeniusApplet.cpp
     src/gui/AntennaGeniusNameBridge.cpp
     src/gui/ShackSwitchApplet.cpp
+    src/gui/SatelliteApplet.cpp
     src/gui/GreenHeronApplet.cpp
     src/gui/TitleBar.cpp
     src/gui/RoundedMenu.cpp

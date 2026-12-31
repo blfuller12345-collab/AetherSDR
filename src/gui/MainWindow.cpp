@@ -2497,6 +2497,8 @@ MainWindow::MainWindow(QWidget* parent)
     });
     clockTimer->start(1000);
 
+    wireSatellitePosition();
+
     // Start discovery — show amber indicator while waiting for connection
     if (m_titleBar) m_titleBar->setDiscovering(true);
     m_discovery.startListening();
