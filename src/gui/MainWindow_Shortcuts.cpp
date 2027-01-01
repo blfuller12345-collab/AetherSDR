@@ -1097,7 +1097,7 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* event)
         // Left button only: TX must not key from a stray right-click, the
         // firmware row must not open a browser from under a context menu, and
         // the amplifier must not enter Operate from a stray right-click.
-        if ((obj == m_txIndicator || obj == m_radioVersionLabel || obj == m_kpa500Container)
+        if ((obj == m_swapBandLabel || obj == m_txIndicator || obj == m_radioVersionLabel || obj == m_kpa500Container)
             && static_cast<QMouseEvent*>(event)->button() != Qt::LeftButton) {
             return true;
         }
@@ -1125,7 +1125,8 @@ bool MainWindow::isStatusIndicator(const QObject* obj) const
     return obj == m_cwxIndicator || obj == m_tnfIndicator
         || obj == m_fdxIndicator || obj == m_bandStackIndicator || obj == m_tgxlContainer
         || obj == m_pgxlContainer || obj == m_kpa500Container || obj == m_txIndicator
-        || obj == m_addPanLabel || obj == m_dualBandLabel || obj == m_dvkIndicator || obj == m_radioVersionLabel;
+        || obj == m_addPanLabel || obj == m_dualBandLabel || obj == m_swapBandLabel
+        || obj == m_dvkIndicator || obj == m_radioVersionLabel;
 }
 
 void MainWindow::activateStatusIndicator(QObject* obj)
@@ -1211,6 +1212,10 @@ void MainWindow::activateStatusIndicator(QObject* obj)
     }
     if (obj == m_txIndicator) {
         cancelTransmitFromIndicator();
+        return;
+    }
+    if (obj == m_swapBandLabel) {
+        swapBands();
         return;
     }
     if (obj == m_dualBandLabel) {

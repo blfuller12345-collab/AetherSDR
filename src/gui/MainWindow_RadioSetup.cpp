@@ -243,6 +243,7 @@ void MainWindow::syncDualBands()
     const bool offered = m_radioModel.hasDualBandSwitch();
     const bool open = offered && m_radioModel.dualBandsOpen();
     m_dualBandLabel->setVisible(offered);
+    if (m_swapBandLabel) { m_swapBandLabel->setVisible(open); }
     m_dualBandLabel->setStyleSheet(open
         ? QStringLiteral("QLabel { color: #00e060; font-weight: bold; font-size: 24px; }")
         : QStringLiteral("QLabel { color: #404858; font-weight: bold; font-size: 24px; }"));
@@ -363,6 +364,22 @@ void MainWindow::chooseBandWorkspace(bool dual, const QString& workspace)
         m_dualBandSwitching = true;
         m_workspaceController->switchWorkspace(workspace);
         m_dualBandSwitching = false;
+    }
+}
+
+// TX on the other band: the radio swaps MAIN and SUB, or says why it didn't.
+void MainWindow::swapBands()
+{
+    if (!m_radioModel.dualBandsOpen()) { return; }
+    if (m_radioModel.isRadioTransmitting()) {
+        statusBar()->showMessage(tr("The bands can't be swapped while transmitting."), 4000);
+        return;
+    }
+    for (SliceModel* slice : m_radioModel.slices()) {
+        if (slice && !slice->isTxSlice()) {
+            slice->setTxSlice(true);
+            return;
+        }
     }
 }
 

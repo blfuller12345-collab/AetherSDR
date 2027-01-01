@@ -6362,6 +6362,20 @@ void MainWindow::buildUI()
         keyboardOperable(m_dualBandLabel, true);
         hbox->addWidget(m_dualBandLabel);
         m_dualBandLabel->hide();
+
+        m_swapBandLabel = new QLabel(QStringLiteral("SWAP"));
+        m_swapBandLabel->setObjectName("swapBandButton");
+        m_swapBandLabel->setStyleSheet(
+            QStringLiteral("QLabel { color: #8aa8c0; font-weight: bold; font-size: 24px; }"));
+        m_swapBandLabel->setCursor(Qt::PointingHandCursor);
+        m_swapBandLabel->setAccessibleName(QStringLiteral("Swap the IC-9700's bands"));
+        m_swapBandLabel->setToolTip(tr("Swap the two bands. The radio transmits on the upper one (MAIN),\n"
+                                       "so this also moves TX to the other band."));
+        m_swapBandLabel->installEventFilter(this);
+        keyboardOperable(m_swapBandLabel, true);
+        hbox->addSpacing(8);
+        hbox->addWidget(m_swapBandLabel);
+        m_swapBandLabel->hide();
     }
 
     hbox->addSpacing(8);

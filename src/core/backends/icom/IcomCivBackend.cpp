@@ -6501,12 +6501,8 @@ ReceiveDispatch IcomCivBackend::requestSliceControl(int sliceId, const SliceCont
                 delta.txSlice = receiver == 0;
                 emit sliceChanged(receiver, delta);
             }
-            if (wantsSub) {
-                emit configurationWarning(tr("The IC-9700 transmits on MAIN only. To transmit on this "
-                    "band, swap the bands on the radio: hold the upper volume knob (M/S) for one second."));
-                return ReceiveDispatch::Unsupported;
-            }
-            return ReceiveDispatch::LocalOnly;
+            // So give MAIN the band that was asked for.
+            return wantsSub ? swapCompanionBands() : ReceiveDispatch::LocalOnly;
         }
     }
     const bool validSlice = hasDualReceivers() ? (sliceId >= 0 && sliceId <= 1) : (sliceId == 0);
@@ -7452,6 +7448,10 @@ void IcomCivBackend::setKeying(bool key, const AetherSDR::TxCoordinator::Operati
 
     if (key && hasDualReceivers() && !dualTxReceiverReady()) {
         emit configurationWarning(QStringLiteral("PTT refused: MAIN/SUB TX selection is pending or mode, frequency or split is unknown. Select a TX receiver again if the radio did not accept the request."));
+        return;
+    }
+    if (key && m_companion.swapDeadlineMs > 0) {
+        emit configurationWarning(tr("PTT refused: the IC-9700 is still swapping its bands. Try again in a moment."));
         return;
     }
     if (key && refuseKeyingInReceiveOnlyMode())

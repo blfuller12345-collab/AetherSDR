@@ -641,7 +641,9 @@ private:
     void closeSecondBand();
     void chooseBandWorkspace(bool dual, const QString& workspace);
     void showDualBandMenu(const QPoint& globalPos);
+    void swapBands();
     QLabel* m_dualBandLabel{nullptr};
+    QLabel* m_swapBandLabel{nullptr};   // beside DUAL, while both bands are open
     QString m_dualBandWorkspaceSeen;
     bool m_dualBandShown{false};
     bool m_dualBandSwitching{false};

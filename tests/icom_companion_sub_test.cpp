@@ -98,6 +98,9 @@ struct FakeRadio : QObject {
     bool keyed = false;
     int keyedOnSub = 0;
     int selects = 0;
+    int swaps = 0;
+    int swappedWhileKeyed = 0;
+    bool refuseSwap = false;
     int scopeBand = 0;
     int scopeTurns = 0;
     int screen = 0;
@@ -158,6 +161,10 @@ struct FakeRadio : QObject {
             if (b.size() == 2 && (b[1] == 0xd0 || b[1] == 0xd1)) {
                 if (b[1] == 0xd1 && !watch) { ng(); return; }
                 selected = b[1] & 1; selects += selected; ok(); return; }
+            if (b.size() == 2 && b[1] == 0xb0) {
+                ++swaps; swappedWhileKeyed += keyed;
+                if (refuseSwap) { ng(); return; }
+                std::swap(band[0], band[1]); ok(); return; }
             ng(); return;
         case 0x14: case 0x15: {
             if (b[0] == 0x14 && b[1] == 0x19) {
@@ -320,13 +327,6 @@ void testOpenTuneClose()
     r.backend.setSliceFrequency(1, 146'000'000);
     r.radio.run(200);
     check(!r.warnings.empty() && r.radio.band[1].hz == 446'225'000, "SUB refuses MAIN's band with a reason");
-
-    SliceControlRequest tx;
-    tx.field = SliceControlRequest::Field::TxSlice;
-    tx.value = true;
-    r.warnings.clear();
-    check(r.backend.requestSliceControl(1, tx) == ReceiveDispatch::Unsupported && !r.warnings.empty()
-          && *r.slice[0].txSlice && !*r.slice[1].txSlice, "transmit cannot be moved to SUB");
 
     check(r.backend.removePanadapter(QStringLiteral("1")), "second panadapter closes");
     r.radio.run(300);
@@ -618,6 +618,60 @@ void testSwapOnRadio()
           "a band swap on the radio is followed");
 }
 
+// TX on the other band: the radio swaps MAIN and SUB, once, and never keyed.
+void testTransmitBand()
+{
+    Rig r;
+    r.open();
+    TxTestAuthority authority;
+    SliceControlRequest tx;
+    tx.field = SliceControlRequest::Field::TxSlice;
+    tx.value = true;
+
+    r.radio.band[1].mode = 1; // USB, so that the mode is seen to follow
+    r.radio.run(900);
+    r.warnings.clear();
+    check(r.backend.requestSliceControl(1, tx) == ReceiveDispatch::Dispatched, "TX can be put on 440");
+    check(r.backend.requestSliceControl(1, tx) != ReceiveDispatch::Dispatched, "a second click is not a second swap");
+    r.backend.setKeying(true, authority.operation);
+    r.radio.run(20);
+    check(!r.radio.keyed, "no PTT before the radio has confirmed the swap");
+    r.radio.run(900);
+    std::printf("     swaps %d, MAIN %llu, SUB %llu\n", r.radio.swaps,
+                (unsigned long long)Access::main(r.backend), (unsigned long long)Access::sub(r.backend));
+    check(r.radio.swaps == 1 && r.radio.band[0].hz == 446'000'000 && Access::main(r.backend) == 446'000'000
+              && Access::sub(r.backend) == 146'520'000, "440 is MAIN and 2 m is SUB");
+    check(std::abs(*r.slice[0].frequency - 446.0) < 1e-6 && *r.slice[0].txSlice && !*r.slice[1].txSlice,
+          "the TX mark is on 440");
+    check(*r.slice[0].mode == QLatin1String("USB"), "with 440's own mode");
+    r.backend.setKeying(true, authority.operation);
+    r.radio.run(60);
+    check(r.radio.keyed && r.radio.keyedOnSub == 0 && r.radio.band[0].hz == 446'000'000, "and PTT transmits there");
+
+    r.warnings.clear();
+    check(r.backend.requestSliceControl(1, tx) == ReceiveDispatch::Unsupported && !r.warnings.empty(),
+          "no swap while transmitting");
+    r.backend.setKeying(false, authority.operation);
+    r.radio.run(300);
+    check(r.radio.swaps == 1 && r.radio.swappedWhileKeyed == 0, "none was sent either");
+
+    check(r.backend.requestSliceControl(1, tx) == ReceiveDispatch::Dispatched, "and back to 2 m");
+    r.radio.run(1200);
+    check(r.radio.swaps == 2 && Access::main(r.backend) == 146'520'000, "2 m is MAIN again");
+
+    r.radio.refuseSwap = true;
+    r.warnings.clear();
+    (void)r.backend.requestSliceControl(1, tx);
+    r.radio.run(2500);
+    check(Access::main(r.backend) == 146'520'000 && *r.slice[0].txSlice && !r.warnings.empty(),
+          "a refused swap leaves TX on 2 m and says so");
+    r.backend.setKeying(true, authority.operation);
+    r.radio.run(60);
+    check(r.radio.keyed, "and PTT works again");
+    r.backend.setKeying(false, authority.operation);
+    r.radio.run(100);
+}
+
 void testSilence()
 {
     Rig r;
@@ -753,6 +807,7 @@ int main(int argc, char** argv)
     testStress(0.05);
     testStress(0.15);
     testSwapOnRadio();
+    testTransmitBand();
     testSilence();
     testAudio();
     testThroughRadioModel();

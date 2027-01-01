@@ -6,7 +6,8 @@
 // to MAIN). While a visit runs the scheduler holds everything except transmit
 // commands, because a MAIN write sent then would land on SUB.
 //
-// 07 B0 is never used. It swaps the bands for everyone attached to the radio.
+// 07 B0 swaps the bands for everyone attached to the radio, its front panel
+// included. It is sent only when the operator puts TX on SUB's band.
 //
 // Transmit is always MAIN. A visit never starts while keyed, tuning or waiting
 // for a key state, and a transmit command that arrives during one returns the
@@ -56,6 +57,8 @@ constexpr int kMaxReturnTries = 12;
 constexpr std::size_t kMaxJobsPerVisit = 4;
 constexpr int kEdgeSlot = 4;
 constexpr int kSubMeterIndex = 101;
+constexpr std::uint8_t kSwapBands = 0xb0;
+constexpr qint64 kSwapTimeoutMs = 2000;
 constexpr std::uint8_t kScreenLevel = 0x19;     // 14 19, 0000-0255
 constexpr int kDimmedScreen = 0;
 // Kept in settings as well, so a program that dies while the screen is dimmed
@@ -406,6 +409,12 @@ bool IcomCivBackend::serviceCompanionSub(qint64 now)
         failCompanionOpen(tr("The IC-9700's SUB band did not answer, so the second panadapter was "
                              "not opened."));
     }
+    if (c.swapDeadlineMs > 0 && now >= c.swapDeadlineMs) {
+        c.swapDeadlineMs = 0;
+        c.swapEvidence = 0;
+        emit configurationWarning(tr("The IC-9700 did not confirm the band swap. Check the radio's screen "
+                                     "before you transmit: the upper band is the one it transmits on."));
+    }
     const bool busy = companionTransmitBusy();
     switch (c.phase) {
     case CompanionPhase::Idle: {
@@ -575,11 +584,57 @@ bool IcomCivBackend::companionRejectsMainFrequency(std::uint64_t hz)
         m_receivers[kSub].frequencyHz = 0;
         m_receivers[kSub].windowTarget.reset();
         m_companion.nextPollMs = 0;
+        m_companion.swapDeadlineMs = 0;
+        queueMainStateAfterSwap();
         return false;
     }
     const auto read = cmdReadFrequency(m_session->civAddress());
     queueRead(read, semanticKey(read), IcomCivScheduler::Priority::Operator);
     return true;
+}
+
+// Sent once and never repeated: a second one would swap the bands back.
+ReceiveDispatch IcomCivBackend::swapCompanionBands()
+{
+    if (!m_session || !m_connected || m_standbyPhase != StandbyPhase::Idle) {
+        return ReceiveDispatch::Unsupported;
+    }
+    if (m_companion.swapDeadlineMs > 0) { return ReceiveDispatch::LocalOnly; }
+    if (companionTransmitBusy() || m_memoryRefreshActive || m_companion.satellite == true) {
+        emit configurationWarning(companionTransmitBusy()
+            ? tr("The transmit band can't change while the radio is transmitting.")
+            : tr("The radio is busy, so the transmit band was not changed. Try again in a moment."));
+        return ReceiveDispatch::Unsupported;
+    }
+    // What still waits for either band would land on the other one.
+    m_companion.jobs.clear();
+    m_receivers[kSub].commandedFrequencyHz.reset();
+    m_companion.swapEvidence = 0;
+    m_companion.swapDeadlineMs = nowMs() + kSwapTimeoutMs;
+    const auto address = m_session->civAddress();
+    qCInfo(lcIcomPan) << "swapping MAIN and SUB so that TX is on" << m_receivers[kSub].frequencyHz << "Hz";
+    queueWrite(buildFrameSub(address, cmd::kVfoControl, kSwapBands), "main.sub.swap",
+               IcomCivScheduler::Priority::Operator);
+    const auto read = cmdReadFrequency(address);
+    queueRead(read, semanticKey(read), IcomCivScheduler::Priority::Operator);
+    // The band that was clicked becomes MAIN, so that is where the focus goes.
+    setActiveSlice(0);
+    pumpCiv(nowMs());
+    return ReceiveDispatch::Dispatched;
+}
+
+// MAIN is another band now, with its own mode, squelch, power and repeater
+// settings. The polls would get to them in a few seconds; these come first.
+void IcomCivBackend::queueMainStateAfterSwap()
+{
+    const auto address = m_session->civAddress();
+    for (const auto& read : {cmdReadMode(address), cmdReadVfoMode(address),
+                             cmdReadRepeaterOffsetDirection(address), cmdReadRepeaterOffset(address),
+                             cmdReadRepeaterAccess(address),
+                             cmdReadLevel(address, level::kRfPower), cmdReadLevel(address, level::kSquelch),
+                             cmdReadLevel(address, level::kRf)}) {
+        queueRead(read, semanticKey(read), IcomCivScheduler::Priority::Control);
+    }
 }
 
 void IcomCivBackend::applyCompanionReply(const CivFrame& frame)

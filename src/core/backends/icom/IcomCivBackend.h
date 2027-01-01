@@ -312,6 +312,8 @@ private:
         bool settle = false;
         int faults = 0;
         int swapEvidence = 0;
+        // A band swap asked for here, until MAIN reads back on the other band.
+        qint64 swapDeadlineMs = 0;
         std::uint64_t seenTimeouts = 0;
         qint64 sentAtMs = 0;
         qint64 nextVisitMs = 0;
@@ -353,6 +355,8 @@ private:
     void companionRefused(const CivFrame& sent);
     void applyCompanionReply(const CivFrame& frame);
     bool companionRejectsMainFrequency(std::uint64_t hz);
+    [[nodiscard]] ReceiveDispatch swapCompanionBands();
+    void queueMainStateAfterSwap();
     void setCompanionFrequency(double hz);
     void setCompanionMode(CivMode mode, bool data, int filter);
     void setCompanionMode(const QString& neutral);
