@@ -14954,6 +14954,7 @@ add_executable(rx_showcase_ui_test
     src/gui/ClientLevelMeter.cpp
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/AetherAgcView.cpp
+    src/gui/DiversityView.cpp
     src/gui/AgcKneeView.cpp
     src/gui/GateView.cpp
     src/gui/NrView.cpp
@@ -14961,6 +14962,7 @@ add_executable(rx_showcase_ui_test
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
     src/gui/StripAgcPanel.cpp
+    src/gui/StripDiversityPanel.cpp
     src/gui/StripGatePanel.cpp
     src/gui/StripRxOutputPanel.cpp
     $<TARGET_OBJECTS:aether_test_resources>
