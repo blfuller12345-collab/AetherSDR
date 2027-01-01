@@ -896,7 +896,7 @@ RadioCapabilities FlexBackend::capabilities() const
     if (mc.isDiversityAllowed) {
         // FlexLib v4.3.16 FeatureLicense.cs:191; the gain as measured (#8354).
         caps.diversityControl = RadioCapabilities::DiversityControl{
-            QStringLiteral("div_esc"), 2.0};
+            QStringLiteral("div_esc")};
     }
     caps.hasExtendedDsp = mc.hasExtendedDsp();
     caps.daxIqSampleRates = mc.daxIqSampleRates();
@@ -1069,7 +1069,7 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.hasAgcThreshold = true;
     // audio_level, measured on a FLEX-8600 with firmware 4.3.19: 60 * log10 of
     // the setting from 2 to 100, within 0.6 dB.
-    caps.sliceVolumeExponent = 3.0;
+    caps.clientAgc = RadioCapabilities::ClientAgc{3.0};
     const QString firmware = m_firmwareVersionProvider ? m_firmwareVersionProvider() : QString();
     qsizetype versionEnd = 0;
     const QVersionNumber firmwareVersion = QVersionNumber::fromString(firmware, &versionEnd);

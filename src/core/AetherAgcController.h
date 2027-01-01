@@ -25,8 +25,9 @@ class SliceModel;
 //
 // On is for this session: nothing switches a radio's AGC off by itself at the
 // next start. What stays is the note of each band whose AGC is off because of
-// this. After a crash, or when the radio brings such a band back, the old speed
-// returns once, if the AGC still is off.
+// this, with the slice and its antenna. After a crash, or when the radio brings
+// such a band back, the old speed returns once to that slice, if its AGC still
+// is off. Any other slice is left alone.
 class AetherAgcController : public QObject {
     Q_OBJECT
 
@@ -52,6 +53,11 @@ public:
     void setAuto(bool on);
     [[nodiscard]] double thresholdDb() const;
     void setThresholdDb(double dbfs);  // Auto AGC lets go
+    // The noise reduction in use, as AetherNR calls it; empty: none.
+    [[nodiscard]] QString noiseReduction() const;
+    // Whether AetherAGC works ahead of it. Kept for each method.
+    [[nodiscard]] bool isBeforeNoiseReduction() const;
+    void setBeforeNoiseReduction(bool before);
 
     // On quitting, while there still is a radio to talk to.
     void shutDown();
@@ -70,6 +76,7 @@ private:
     [[nodiscard]] QString placeKey(const SliceModel& slice) const;  // band and antenna
     [[nodiscard]] SliceModel* active() const { return m_source ? m_source() : nullptr; }
     bool takeOver();
+    bool resume();
     void followPlace();
     void putBackMarked();
     void noteSlices();
@@ -78,7 +85,10 @@ private:
     void startAuto();
     void loadRadio();
     void saveRadio();
-    void setMark(const QString& band, const QString& mode);
+    void mark(const SliceModel& slice, const QString& speed);
+    void clearMark(const QString& band);
+    // The speed noted for this very slice where it is now; else empty.
+    [[nodiscard]] QString markedSpeed(const SliceModel& slice) const;
     void saveSettings() const;
 
     AudioEngine* m_audio;
@@ -90,8 +100,10 @@ private:
     QString m_speed{QStringLiteral("med")};
     bool m_auto{false};
     double m_thresholdDb{-60.0};
+    QJsonObject m_places;  // method -> "before" or "after", where it isn't ours
     QString m_note;
     int m_resumeTicks{0};
+    int m_sliceId{-1};  // it was on last
 
     // Of the radio it is connected to; kept with it.
     QString m_radioKey;

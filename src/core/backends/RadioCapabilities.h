@@ -1001,7 +1001,6 @@ struct RadioCapabilities {
     struct DiversityControl {
         // The combining needs it; without a name, no license is asked for.
         QString requiredLicenseFeature;
-        double maximumGain = 2.0;
     };
     std::optional<DiversityControl> diversityControl;
     // The gain the AGC-T knob (0..100) sets: offsetDb + dbPerStep * knob, both
@@ -1013,9 +1012,15 @@ struct RadioCapabilities {
         double dbPerStep = 1.0;
     };
     std::optional<AgcGainScale> agcGainScale;
-    // What the slice volume (0..100) does to the audio before it arrives here:
-    // gain = (volume / 100) ^ exponent. 1 is in proportion.
-    double sliceVolumeExponent = 1.0;
+    // AetherAGC may take the place of this radio's AGC (#5704): the radio levels
+    // the audio itself and sends it here. Absent where the AGC runs on this
+    // computer already.
+    struct ClientAgc {
+        // What the slice volume (0..100) does to the audio before it arrives:
+        // gain = (volume / 100) ^ exponent. 1 is in proportion.
+        double sliceVolumeExponent = 1.0;
+    };
+    std::optional<ClientAgc> clientAgc;
     // Modes the implemented selector can honor. A native OFF time-constant
     // editor is a different contract from selecting a fast/medium/slow bank.
     QStringList agcModes{QStringLiteral("off"), QStringLiteral("slow"),

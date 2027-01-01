@@ -6309,7 +6309,7 @@ NrMethod AudioEngine::activeNrMethod() const
 void AudioEngine::setAetherAgcEnabled(bool on)
 {
     std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
-    m_aetherAgc.setEnabled(on);
+    m_aetherAgc.setEnabled(on, m_rxProducerRate.load());
 }
 
 bool AudioEngine::aetherAgcEnabled() const
@@ -6340,6 +6340,24 @@ void AudioEngine::setAetherAgcAuto(bool on, std::optional<double> startDb)
 {
     std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
     m_aetherAgc.setAuto(on, startDb);
+}
+
+void AudioEngine::setAetherAgcPlace(NrMethod method, std::optional<AetherAgcStage::Place> place)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    m_aetherAgc.setPlace(method, place);
+}
+
+AetherAgcStage::Place AudioEngine::aetherAgcPlace(NrMethod method) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    return m_aetherAgc.place(method);
+}
+
+NrMethod AudioEngine::nrMethodInUse() const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    return activeNrMethod();
 }
 
 double AudioEngine::aetherAgcThresholdDb() const
@@ -6374,7 +6392,12 @@ bool AudioEngine::auxiliaryOwnsDisplay(const RxClientEffects* source)
 void AudioEngine::updateAuxiliaryClientEffectMeters(RxClientEffects& source)
 {
     // Only the readings: UI parameter writes still go to the main stages.
-    m_clientEqRx->copyLiveFrom(source.eq());
+    if (m_rxPictureWatchers.load(std::memory_order_relaxed) > 0) {
+        m_clientEqRx->copyLiveFrom(source.eq());
+        m_clientCompRx->copyLiveFrom(source.comp());
+        m_clientTubeRx->copyLiveFrom(source.tube());
+        m_clientPuduRx->copyLiveFrom(source.pudu());
+    }
     m_clientGateRx->copyMeteringFrom(source.gate());
     m_clientCompRx->copyMeteringFrom(source.comp());
     m_clientTubeRx->copyMeteringFrom(source.tube());
