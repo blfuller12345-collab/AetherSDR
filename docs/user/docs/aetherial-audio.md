@@ -11,8 +11,9 @@ computer, independent of the radio's own DSP, and comes as two windows:
   EQ, multiband, CFC, compressor, exciter, reverb, AetherVoice and a brickwall
   limiter.
   Open it from **Tools → AetherTX...**
-- **AetherRX** — the receive chain: [AGC](./aetherrx-agc.md), noise reduction,
-  gate, EQ, compressor, tube, exciter and an output meter. Open it from
+- **AetherRX** — the receive chain: [diversity](./diversity-and-esc.md#auto-esc),
+  [AGC](./aetherrx-agc.md), noise reduction, gate, EQ, compressor, tube, exciter
+  and an output meter. Open it from
   **Tools → AetherRX...**
 
 The two chains keep completely separate settings, so you can shape your
