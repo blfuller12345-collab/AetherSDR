@@ -9,11 +9,14 @@
 #ifdef HAVE_MQTT
 #include "core/MqttClient.h"
 #endif
+#include "models/SliceModel.h"
 #include "workspace/WorkspaceController.h"
 
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
+#include <QMenu>
 #include <QStatusBar>
 #include <QTimer>
 
@@ -21,6 +24,8 @@ namespace AetherSDR {
 
 namespace {
 constexpr auto kRadioSetupKey = "RadioLastSetup";
+constexpr auto kDimRadioScreenKey = "Ic9700DimRadioScreen";
+constexpr auto kSteadyDisplayKey = "Ic9700SteadyDisplay";
 constexpr auto kSelectedRadioTopic = "aethersdr/radio/selected";
 constexpr int kSelectedRadioPublishMs = 5000;
 // The radio restores its own session first; then the profile goes on top.
@@ -82,6 +87,8 @@ void MainWindow::wireRadioSetupMemory()
         publishSelectedRadio();
     });
 
+    wireDualBands();
+
     auto* publish = new QTimer(this);
     publish->setInterval(kSelectedRadioPublishMs);
     connect(publish, &QTimer::timeout, this, &MainWindow::publishSelectedRadio);
@@ -94,6 +101,9 @@ void MainWindow::radioSetupDisconnected()
     m_radioSetupReady = false;
     m_radioSetupSlicesIn = false;
     m_radioSetupProfile.clear();
+    ++m_dualBandToken;
+    m_dualBandSwitching = false;
+    m_dualBandRestorePending = true;
 }
 
 void MainWindow::restoreRadioSetup(bool chosen)
@@ -104,6 +114,7 @@ void MainWindow::restoreRadioSetup(bool chosen)
     m_radioSetupRestoredOnce = true;
     if (key.isEmpty() || !m_workspaceController || (!chosen && !firstOfLaunch)) {
         m_radioSetupReady = true;
+        syncDualBands();
         return;
     }
     const RadioSetupMemory::Setup saved = m_radioSetups.setup(key);
@@ -162,6 +173,7 @@ void MainWindow::finishRadioSetupRestore()
     if (m_radioSetups.setWorkspace(key, m_workspaceController->activeWorkspaceId())) {
         saveRadioSetups();
     }
+    syncDualBands();
 }
 
 void MainWindow::rememberRadioSetup(bool closing)
@@ -179,6 +191,230 @@ void MainWindow::rememberRadioSetup(bool closing)
         m_radioSetups.setClosedHere(key, closing);
     }
     saveRadioSetups();
+}
+
+// ── One band or both (IC-9700) ───────────────────────────────────────────
+//
+// The DUAL button, the two canvases and the second panadapter move together:
+// pressing the button opens its canvas, and opening a canvas from the
+// Workspace menu opens or closes the second band.
+
+namespace {
+constexpr int kBandCloseSettleMs = 300;   // let the panadapter leave its canvas first
+constexpr int kBandRestoreDelayMs = 2500; // the radio's own settings are read by then
+}
+
+QList<QPair<QString, QString>> MainWindow::workspacesForThisRadio() const
+{
+    QList<QPair<QString, QString>> list = m_workspaceController->workspaceList();
+    if (!m_radioModel.isConnected()) { return list; }
+    const QStringList hidden = m_radioSetups.setup(activeRadioSetupKey()).hiddenWorkspaces;
+    const QString active = m_workspaceController->activeWorkspaceId();
+    list.removeIf([&](const QPair<QString, QString>& entry) {
+        return entry.first != active && hidden.contains(entry.first);
+    });
+    return list;
+}
+
+void MainWindow::wireDualBands()
+{
+    connect(&m_radioModel, &RadioModel::capabilitiesChanged, this, [this] { syncDualBands(); });
+    connect(&m_radioModel, &RadioModel::sliceRemoved, this, [this](int) {
+        QTimer::singleShot(0, this, [this] { syncDualBands(); });
+    });
+    connect(m_workspaceController, &WorkspaceController::workspacesChanged, this, [this] {
+        const QString active = m_workspaceController->activeWorkspaceId();
+        if (active == m_dualBandWorkspaceSeen) { return; }
+        m_dualBandWorkspaceSeen = active;
+        if (m_dualBandSwitching || !m_radioSetupReady || !m_radioModel.hasDualBandSwitch()) { return; }
+        const RadioSetupMemory::Setup saved = m_radioSetups.setup(activeRadioSetupKey());
+        if (active == saved.dualWorkspace && !m_radioModel.dualBandsOpen()) {
+            openSecondBand();
+        } else if (active == saved.singleWorkspace && active != saved.dualWorkspace
+                   && m_radioModel.dualBandsOpen()) {
+            closeSecondBand();
+        }
+    });
+}
+
+void MainWindow::syncDualBands()
+{
+    if (!m_dualBandLabel || m_shuttingDown) { return; }
+    const bool offered = m_radioModel.hasDualBandSwitch();
+    const bool open = offered && m_radioModel.dualBandsOpen();
+    m_dualBandLabel->setVisible(offered);
+    m_dualBandLabel->setStyleSheet(open
+        ? QStringLiteral("QLabel { color: #00e060; font-weight: bold; font-size: 24px; }")
+        : QStringLiteral("QLabel { color: #404858; font-weight: bold; font-size: 24px; }"));
+    m_dualBandLabel->setAccessibleDescription(open ? tr("On") : tr("Off"));
+
+    const bool closedByItself = m_dualBandShown && !open && offered && !m_dualBandSwitching;
+    if (open && !m_dualBandShown) {
+        m_radioModel.setSteadyRadioDisplay(
+            AppSettings::instance().value(kSteadyDisplayKey, "False").toString() == "True");
+        m_radioModel.setDimRadioScreen(
+            AppSettings::instance().value(kDimRadioScreenKey, "True").toString() == "True");
+    }
+    m_dualBandShown = open;
+    if (!offered) { return; }
+
+    const QString key = activeRadioSetupKey();
+    if (m_radioSetups.adoptBandWorkspaces(key, m_workspaceController->workspaceList())) { saveRadioSetups(); }
+    const RadioSetupMemory::Setup saved = m_radioSetups.setup(key);
+    if (closedByItself && !saved.singleWorkspace.isEmpty()
+        && m_workspaceController->activeWorkspaceId() == saved.dualWorkspace) {
+        // The knob on the radio, or the panadapter's own close button.
+        m_dualBandSwitching = true;
+        const quint64 token = ++m_dualBandToken;
+        QTimer::singleShot(kBandCloseSettleMs, this, [this, token, id = saved.singleWorkspace] {
+            if (token != m_dualBandToken) { return; }
+            m_workspaceController->switchWorkspace(id);
+            m_dualBandSwitching = false;
+        });
+        return;
+    }
+    if (m_dualBandRestorePending && m_radioSetupReady) {
+        // Last used with both bands: come back that way.
+        m_dualBandRestorePending = false;
+        const quint64 token = m_dualBandToken;
+        QTimer::singleShot(kBandRestoreDelayMs, this, [this, token] {
+            if (token != m_dualBandToken || !m_radioModel.hasDualBandSwitch()) { return; }
+            const RadioSetupMemory::Setup setup = m_radioSetups.setup(activeRadioSetupKey());
+            if (!setup.dualWorkspace.isEmpty() && !m_radioModel.dualBandsOpen()
+                && m_workspaceController->activeWorkspaceId() == setup.dualWorkspace) {
+                openSecondBand();
+            }
+        });
+    }
+}
+
+bool MainWindow::openSecondBand()
+{
+    if (m_radioModel.dualBandsOpen()) { return true; }
+    // On the canvas the saved arrangement places the panadapter. Going through
+    // the layout picker would rearrange the operator's canvas.
+    if (m_workspaceController->isEnabled()) {
+        if (m_radioModel.createPanadapter()) { return true; }
+    } else {
+        applyPanLayout(QStringLiteral("2v"), QStringLiteral("1"));
+        return true;
+    }
+    statusBar()->showMessage(tr("The IC-9700 is busy. Try DUAL again in a moment."), 5000);
+    return false;
+}
+
+void MainWindow::closeSecondBand()
+{
+    const SliceModel* second = m_radioModel.slice(1);
+    if (!second || !m_radioModel.dualBandsOpen()) { return; }
+    const QString pan = second->panId();
+    if (m_workspaceController->isEnabled()) {
+        m_radioModel.removePanadapter(pan);
+    } else {
+        applyPanLayout(QStringLiteral("1"), QStringLiteral("2v"));
+    }
+}
+
+void MainWindow::setDualBands(bool on)
+{
+    if (!m_radioModel.hasDualBandSwitch() || m_dualBandSwitching) { return; }
+    if (m_radioModel.isRadioTransmitting()) {
+        statusBar()->showMessage(tr("DUAL can't change while transmitting."), 4000);
+        return;
+    }
+    m_dualBandRestorePending = false;
+    const QString key = activeRadioSetupKey();
+    const QString active = m_workspaceController->activeWorkspaceId();
+    if (m_radioSetups.adoptBandWorkspaces(key, m_workspaceController->workspaceList())) { saveRadioSetups(); }
+    const RadioSetupMemory::Setup saved = m_radioSetups.setup(key);
+    if (on) {
+        if (!saved.dualWorkspace.isEmpty() && saved.singleWorkspace.isEmpty()
+            && active != saved.dualWorkspace
+            && m_radioSetups.setBandWorkspace(key, false, active)) {
+            saveRadioSetups();   // the way back, unless another is chosen
+        }
+        m_dualBandSwitching = true;
+        if (!saved.dualWorkspace.isEmpty()) {
+            m_workspaceController->switchWorkspace(saved.dualWorkspace);
+        }
+        openSecondBand();
+        m_dualBandSwitching = false;
+        return;
+    }
+    m_dualBandSwitching = true;
+    closeSecondBand();
+    const quint64 token = ++m_dualBandToken;
+    QTimer::singleShot(kBandCloseSettleMs, this, [this, token, id = saved.singleWorkspace] {
+        if (token != m_dualBandToken) { return; }
+        if (!id.isEmpty() && !m_radioModel.dualBandsOpen()) {
+            m_workspaceController->switchWorkspace(id);
+        }
+        m_dualBandSwitching = false;
+        syncDualBands();
+    });
+}
+
+void MainWindow::chooseBandWorkspace(bool dual, const QString& workspace)
+{
+    if (!m_radioSetups.setBandWorkspace(activeRadioSetupKey(), dual, workspace)) { return; }
+    saveRadioSetups();
+    // Show the choice at once when it is the one in use now.
+    if (!workspace.isEmpty() && dual == m_radioModel.dualBandsOpen()) {
+        m_dualBandSwitching = true;
+        m_workspaceController->switchWorkspace(workspace);
+        m_dualBandSwitching = false;
+    }
+}
+
+void MainWindow::showDualBandMenu(const QPoint& globalPos)
+{
+    QMenu menu(this);
+    const RadioSetupMemory::Setup saved = m_radioSetups.setup(activeRadioSetupKey());
+    const auto add = [this, &menu](const QString& title, bool dual, const QString& current) {
+        QMenu* sub = menu.addMenu(title);
+        QAction* keep = sub->addAction(tr("Don't change canvas"), this,
+                                       [this, dual] { chooseBandWorkspace(dual, QString()); });
+        keep->setCheckable(true);
+        keep->setChecked(current.isEmpty());
+        sub->addSeparator();
+        for (const auto& [id, label] : workspacesForThisRadio()) {
+            QString text = label;
+            QAction* item = sub->addAction(text.replace(QLatin1Char('&'), QStringLiteral("&&")), this,
+                                           [this, dual, id] { chooseBandWorkspace(dual, id); });
+            item->setCheckable(true);
+            item->setChecked(id == current);
+        }
+    };
+    add(tr("Canvas for both bands"), true, saved.dualWorkspace);
+    add(tr("Canvas for one band"), false, saved.singleWorkspace);
+    menu.addSeparator();
+    const bool steady = AppSettings::instance().value(kSteadyDisplayKey, "False").toString() == "True";
+    const bool dim = AppSettings::instance().value(kDimRadioScreenKey, "True").toString() == "True";
+    const auto choose = [this](bool on) {
+        auto& settings = AppSettings::instance();
+        settings.setValue(kSteadyDisplayKey, on ? "True" : "False");
+        settings.save();
+        m_radioModel.setSteadyRadioDisplay(on);
+    };
+    QAction* share = menu.addAction(tr("Show both bands"), this, [choose] { choose(false); });
+    share->setCheckable(true);
+    share->setChecked(!steady);
+    QAction* hold = menu.addAction(tr("Steady radio display (only the band you click moves)"), this,
+                                   [choose] { choose(true); });
+    hold->setCheckable(true);
+    hold->setChecked(steady);
+    menu.addSeparator();
+    QAction* dark = menu.addAction(tr("Dim the radio's screen while both bands show"));
+    dark->setCheckable(true);
+    dark->setChecked(dim);
+    dark->setEnabled(!steady);
+    connect(dark, &QAction::toggled, this, [this](bool on) {
+        auto& settings = AppSettings::instance();
+        settings.setValue(kDimRadioScreenKey, on ? "True" : "False");
+        settings.save();
+        m_radioModel.setDimRadioScreen(on);
+    });
+    menu.exec(globalPos);
 }
 
 // ── A radio that is still starting up ────────────────────────────────────

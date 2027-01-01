@@ -548,13 +548,28 @@ void MainWindow::rebuildWorkspaceSwitcherMenu(QMenu* menu)
     auto menuText = [](const QString& t) {
         return QString(t).replace(QLatin1Char('&'), QStringLiteral("&&"));
     };
-    for (const auto& [id, label] : list) {
+    for (const auto& [id, label] : workspacesForThisRadio()) {
         QAction* a = menu->addAction(menuText(label));
         a->setCheckable(true);
         a->setChecked(id == active);
         connect(a, &QAction::triggered, this, [this, id] {
             m_workspaceController->switchWorkspace(id);
         });
+    }
+
+    // Each radio offers its own canvases. An unticked one stays saved.
+    if (const QString radioKey = activeRadioSetupKey();
+        m_radioModel.isConnected() && !radioKey.isEmpty()) {
+        QMenu* here = menu->addMenu(tr("Canvases on this radio"));
+        const QStringList hidden = m_radioSetups.setup(radioKey).hiddenWorkspaces;
+        for (const auto& [id, label] : list) {
+            QAction* a = here->addAction(menuText(label));
+            a->setCheckable(true);
+            a->setChecked(!hidden.contains(id));
+            connect(a, &QAction::toggled, this, [this, radioKey, id](bool on) {
+                if (m_radioSetups.setWorkspaceHidden(radioKey, id, !on)) { saveRadioSetups(); }
+            });
+        }
     }
 
     menu->addSeparator();

@@ -6349,6 +6349,19 @@ void MainWindow::buildUI()
         keyboardOperable(addPanBtn);
         hbox->addWidget(addPanBtn);
         m_addPanLabel = addPanBtn;
+
+        hbox->addSpacing(8);
+        m_dualBandLabel = new QLabel(QStringLiteral("DUAL"));
+        m_dualBandLabel->setObjectName("dualBandButton");
+        m_dualBandLabel->setStyleSheet(greyIndLg);
+        m_dualBandLabel->setCursor(Qt::PointingHandCursor);
+        m_dualBandLabel->setAccessibleName(QStringLiteral("Both IC-9700 bands"));
+        m_dualBandLabel->setToolTip(tr("One band or both, like holding the radio's lower volume knob.\n"
+                                       "Right-click to choose the canvas for each."));
+        m_dualBandLabel->installEventFilter(this);
+        keyboardOperable(m_dualBandLabel, true);
+        hbox->addWidget(m_dualBandLabel);
+        m_dualBandLabel->hide();
     }
 
     hbox->addSpacing(8);

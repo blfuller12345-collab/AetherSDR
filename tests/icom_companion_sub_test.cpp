@@ -5,6 +5,7 @@
 #include "core/backends/icom/IcomCivBackend.h"
 #include "core/backends/icom/IcomSession.h"
 #include "core/backends/icom/IcomStream.h"
+#include "core/AppSettings.h"
 #include "core/Resampler.h"
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"
@@ -99,6 +100,12 @@ struct FakeRadio : QObject {
     int selects = 0;
     int scopeBand = 0;
     int scopeTurns = 0;
+    int screen = 0;
+    // SUB's scope window. A radio that takes an edge write only for the band on
+    // screen keeps showing the old one until asked while SUB is up.
+    std::uint64_t subLow = 446'002'000, subHigh = 446'999'000;
+    bool edgesNeedScreen = false;
+    int subMode = 3;
     int delayMs = 2;
     double loss = 0.0;
     bool mute = false;              // answers nothing
@@ -151,6 +158,10 @@ struct FakeRadio : QObject {
                 selected = b[1] & 1; selects += selected; ok(); return; }
             ng(); return;
         case 0x14: case 0x15: {
+            if (b[0] == 0x14 && b[1] == 0x19) {
+                if (b.size() == 2) { auto v = bcd(screen); reply({0x14, 0x19, v[0], v[1]}); return; }
+                screen = b[2] * 100 + (b[3] >> 4) * 10 + (b[3] & 15); ok(); return;
+            }
             if (b.size() == 2) { auto v = bcd(b[0] == 0x15 ? 120 : s.level[b[1]]);
                 reply({b[0], b[1], v[0], v[1]}); return; }
             s.level[b[1]] = b[2] * 100 + (b[3] >> 4) * 10 + (b[3] & 15); ok(); return; }
@@ -174,6 +185,11 @@ struct FakeRadio : QObject {
         case 0x27:
             if (b.size() == 3 && b[1] == 0x12) { scopeBand = b[2]; ++scopeTurns; }
             if (b.size() == 3 && (b[1] == 0x14 || b[1] == 0x16)) { reply({0x27, b[1], b[2], 3}); return; }
+            if (b.size() == 14 && b[1] == 0x1e && b[2] == 2 && (!edgesNeedScreen || scopeBand == 1)) {
+                subLow = *decodeFreq(std::span(b).subspan(4, 5));
+                subHigh = *decodeFreq(std::span(b).subspan(9, 5));
+            }
+            if (b.size() == 4 && b[1] == 0x14 && b[2] == 1) { subMode = b[3]; }
             ok(); return;
         default: if (b.size() <= 2) { ng(); } else { ok(); } return;
         }
@@ -204,8 +220,8 @@ struct FakeRadio : QObject {
     void sweep(int receiver)
     {
         const std::uint64_t c = band[receiver].hz;
-        Bytes b{0x27, 0, static_cast<std::uint8_t>(receiver), 1, 1, 3};
-        for (auto hz : {c - 250'000, c + 250'000}) { for (auto v : encodeFreq(hz)) b.push_back(v); }
+        Bytes b{0x27, 0, static_cast<std::uint8_t>(receiver), 1, 1, static_cast<std::uint8_t>(receiver ? subMode : 3)};
+        for (auto hz : {receiver ? subLow : c - 250'000, receiver ? subHigh : c + 250'000}) { for (auto v : encodeFreq(hz)) b.push_back(v); }
         b.push_back(0);
         for (int i = 0; i < 475; ++i) { b.push_back(static_cast<std::uint8_t>(20 + receiver)); }
         deliver(b);
@@ -218,6 +234,7 @@ struct Rig {
     std::map<int, SliceDelta> slice;
     std::vector<QString> order;
     std::map<int, int> sweeps;
+    std::map<QString, double> centre;
     std::vector<QString> warnings;
     std::vector<PcmFrame> speaker;
     int subMeter = 0;
@@ -236,7 +253,7 @@ struct Rig {
             if (d.squelchLevel) s.squelchLevel = d.squelchLevel;
         });
         QObject::connect(&backend, &IRadioBackend::panCenterBandwidthChanged,
-            [this](const QString& id, double, double) { order.push_back(QStringLiteral("pan") + id); });
+            [this](const QString& id, double mhz, double) { order.push_back(QStringLiteral("pan") + id); centre[id] = mhz; });
         QObject::connect(&backend, &IRadioBackend::spectrumFrameReady,
             [this](int id, const QByteArray&) { ++sweeps[id]; });
         QObject::connect(&backend, &IRadioBackend::configurationWarning,
@@ -306,8 +323,8 @@ void testOpenTuneClose()
 
     check(r.backend.removePanadapter(QStringLiteral("1")), "second panadapter closes");
     r.radio.run(300);
-    check(r.settledOnMain() && r.radio.watch && r.radio.scopeBand == 0,
-          "closing leaves MAIN selected, MAIN scope, and dual watch as it was");
+    check(r.settledOnMain() && !r.radio.watch && r.radio.scopeBand == 0,
+          "closing leaves MAIN selected, MAIN scope and one band");
     const auto tunes = r.radio.tunes.size();
     r.backend.setSliceFrequency(1, 440'000'000);
     r.radio.run(100);
@@ -353,10 +370,116 @@ void testScopeTurns()
     check(std::none_of(r.warnings.begin(), r.warnings.end(),
         [](const QString& w) { return w.contains(QLatin1String("SUB scope")); }), "no SUB-scope warning");
     // A sweep is filed by its frequencies, whatever its selector byte says.
+    r.radio.run(900);
     const int main = r.sweeps[0], sub = r.sweeps[1];
     r.radio.band[1].hz = 446'000'000;
     r.radio.sweep(1);
+    r.radio.run(700);
     check(r.sweeps[1] == sub + 1 && r.sweeps[0] == main, "a 70 cm sweep never paints the 2 m panadapter");
+}
+
+void testCentering(bool edgesNeedScreen)
+{
+    Rig r;
+    r.radio.edgesNeedScreen = edgesNeedScreen;
+    r.open();
+    for (int i = 0; i < 150; ++i) { r.radio.run(33); r.radio.sweep(r.radio.scopeBand); }
+    std::printf("     SUB window %llu-%llu, shown centre %.4f\n", (unsigned long long)r.radio.subLow,
+                (unsigned long long)r.radio.subHigh, r.centre[QStringLiteral("1")]);
+    check(std::abs(r.centre[QStringLiteral("1")] - 446.0) < 0.002
+          && std::llabs((long long)(r.radio.subLow + r.radio.subHigh) / 2 - 446'000'000) < 2000,
+          edgesNeedScreen ? "446.000 is centered when edges need the screen" : "446.000 is centered");
+}
+
+void testSmoothAndSteady()
+{
+    Rig r;
+    r.open();
+    std::map<int, std::vector<qint64>> at;
+    QElapsedTimer t; t.start();
+    QObject::connect(&r.backend, &IRadioBackend::spectrumFrameReady,
+                     [&](int id, const QByteArray&) { at[id].push_back(t.elapsed()); });
+    const auto gap = [&](int id, std::size_t skip) {
+        qint64 worst = 0;
+        for (std::size_t i = skip + 1; i < at[id].size(); ++i) { worst = std::max(worst, at[id][i] - at[id][i - 1]); }
+        return worst;
+    };
+    for (int i = 0; i < 240; ++i) { r.radio.run(33); r.radio.sweep(r.radio.scopeBand); }
+    std::printf("     pictures: MAIN %zu, worst gap %lld ms; SUB %zu, worst gap %lld ms\n", at[0].size(),
+                (long long)gap(0, 40), at[1].size(), (long long)gap(1, 40));
+    check(at[0].size() > 80 && at[1].size() > 80 && gap(0, 40) <= 160 && gap(1, 40) <= 160,
+          "pictures come evenly instead of in bursts");
+
+    r.backend.setSteadyRadioDisplay(true);
+    r.radio.run(700);
+    for (int band : {1, 0}) {
+        SliceControlRequest pick;
+        pick.field = SliceControlRequest::Field::ActiveSlice;
+        pick.value = true;
+        r.backend.requestSliceControl(band, pick);
+        r.radio.run(700);
+        const int turns = r.radio.scopeTurns;
+        r.radio.run(3000);
+        check(r.radio.scopeBand == band && r.radio.scopeTurns == turns,
+              band ? "steady: the scope stays on 70 cm when it is clicked" : "steady: and on 2 m");
+    }
+    const int selects = r.radio.selects;
+    r.radio.run(6000);
+    std::printf("     steady on 2 m: SUB selected %d times in 6 s\n", r.radio.selects - selects);
+    check(r.radio.selects - selects <= 2, "steady: the top/bottom highlight is left alone");
+    r.backend.setSliceFrequency(1, 446'075'000);
+    r.radio.run(300);
+    check(r.radio.band[1].hz == 446'075'000, "steady: SUB still tunes at once");
+}
+
+void testScreen()
+{
+    const auto kept = [] { return AppSettings::instance().value("Ic9700ScreenRestore", "").toString(); };
+    {
+        Rig r;
+        r.radio.screen = 180;
+        r.backend.setDimRadioScreen(true);
+        r.radio.run(100);
+        check(r.radio.screen == 180, "one band: the radio's screen is left alone");
+        r.open();
+        check(r.radio.screen == 0 && kept() == QLatin1String("180"), "both bands: the radio's screen is dimmed");
+        r.backend.removePanadapter(QStringLiteral("1"));
+        r.radio.run(300);
+        check(r.radio.screen == 180 && kept().isEmpty(), "back to one: its brightness returns");
+        r.open();
+        r.backend.setDimRadioScreen(false);
+        r.radio.run(100);
+        check(r.radio.screen == 180, "turning the choice off brings it back");
+        r.backend.setDimRadioScreen(true);
+        r.radio.run(200);
+        check(r.radio.screen == 0, "and on dims it again");
+        Access::disconnectWrites(r.backend);
+        check(r.radio.screen == 180, "disconnecting brings it back");
+    }
+    AppSettings::instance().setValue("Ic9700ScreenRestore", "150");
+    Rig r;
+    check(r.radio.screen == 150 && kept().isEmpty(), "a screen left dim by a crash is put back at connect");
+}
+
+void testCalm()
+{
+    Rig r;
+    r.open();
+    r.radio.run(1500);
+    const auto hear = [&r](float sub, int ms) {
+        const int before = r.radio.selects;
+        QElapsedTimer t; t.start();
+        while (t.elapsed() < ms) {
+            std::vector<float> pcm(960 * 2);
+            for (int i = 0; i < 960; ++i) { pcm[i * 2 + 1] = i % 2 ? sub : -sub; }
+            Access::audio(r.backend, pcm);
+            r.radio.run(20);
+        }
+        return r.radio.selects - before;
+    };
+    const int quiet = hear(0.0f, 4000), heard = hear(0.2f, 4000);
+    std::printf("     SUB selected %d times in 4 s quiet, %d heard\n", quiet, heard);
+    check(quiet <= 4 && heard >= 10, "the radio's display is left alone while SUB is squelched");
 }
 
 void testTransmit()
@@ -562,6 +685,11 @@ int main(int argc, char** argv)
     testOpenTuneClose();
     testDualWatchAndSatellite();
     testScopeTurns();
+    testCentering(false);
+    testCentering(true);
+    testSmoothAndSteady();
+    testScreen();
+    testCalm();
     testTransmit();
     testStress(0.0);
     testStress(0.02);

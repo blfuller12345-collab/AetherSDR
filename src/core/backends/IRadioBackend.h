@@ -289,6 +289,11 @@ public:
     // True while two receivers are open and the radio refuses to put both on one
     // band. "Go to 70 cm" then means the receiver already there, not a retune.
     virtual bool receiversHoldSeparateBands() const { return false; }
+    // The second panadapter is the radio's other band: one band or both.
+    virtual bool hasDualBandSwitch() const { return false; }
+    // Keep the radio's scope on the active band instead of sharing it.
+    virtual void setSteadyRadioDisplay(bool steady) { Q_UNUSED(steady); }
+    virtual void setDimRadioScreen(bool dim) { Q_UNUSED(dim); }
     virtual ReceiveDispatch requestPanLifecycle(const PanLifecycleRequest& request,
         const PanLifecycleCompletion& = {}, const RadioControlFence& current = {})
     {

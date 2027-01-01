@@ -16,6 +16,7 @@
 // LAN LPCM stereo carries MAIN left and SUB right, and the one scope delivers
 // the other band's first sweep about 17 ms after 27 12.
 #include "core/backends/icom/IcomCivBackend.h"
+#include "core/AppSettings.h"
 #include "core/Resampler.h"
 
 #include <QLoggingCategory>
@@ -40,7 +41,11 @@ constexpr std::uint8_t kFnDualwatch = 0x59;
 constexpr std::uint8_t kFnSatellite = 0x5a;
 constexpr std::uint8_t kDataMode = 0x06;    // 1A 06
 constexpr qint64 kReplyTimeoutMs = 250;
-constexpr qint64 kPollIntervalMs = 300;
+constexpr qint64 kPollIntervalMs = 300;      // while SUB is heard: its S-meter moves
+constexpr qint64 kQuietPollIntervalMs = 1500; // squelched: only its dial can change
+constexpr qint64 kHeardHoldMs = 1000;
+constexpr qint64 kSteadyPollIntervalMs = 1000;
+constexpr qint64 kSteadyOtherPollIntervalMs = 5000;
 constexpr qint64 kMainTurnMs = 20;          // MAIN gets the bus between visits
 constexpr qint64 kSettleAfterFaultMs = 500;
 constexpr qint64 kOpenTimeoutMs = 6000;
@@ -51,6 +56,11 @@ constexpr int kMaxReturnTries = 12;
 constexpr std::size_t kMaxJobsPerVisit = 4;
 constexpr int kEdgeSlot = 4;
 constexpr int kSubMeterIndex = 101;
+constexpr std::uint8_t kScreenLevel = 0x19;     // 14 19, 0000-0255
+constexpr int kDimmedScreen = 0;
+// Kept in settings as well, so a program that dies while the screen is dimmed
+// still puts it back the next time it meets the radio.
+constexpr auto kScreenRestoreKey = "Ic9700ScreenRestore";
 
 QByteArray asBytes(const std::vector<float>& bins)
 {
@@ -186,7 +196,7 @@ void IcomCivBackend::finishCompanionOpen()
     ReceiverState& sub = m_receivers[kSub];
     sub.visible = true;
     sub.viewInitialized = true;
-    sub.scopeMode = ScopeMode::ScrollF;
+    sub.scopeMode = m_scopeReportedMode == ScopeMode::Fixed ? ScopeMode::Fixed : ScopeMode::ScrollF;
     sub.centerHz = static_cast<std::int64_t>(sub.frequencyHz);
     sub.spanHz = m_scopeSpanHz > 0 ? m_scopeSpanHz : 250'000;
 
@@ -233,22 +243,20 @@ void IcomCivBackend::finishCompanionOpen()
     }
     emit meterDefined(meter);
 
-    const auto address = m_session->civAddress();
-    queueWrite(cmdScopeEdgeNumber(address, kEdgeSlot, kSub), "sub.scope.edge",
-               IcomCivScheduler::Priority::Operator);
-    queueWrite(cmdScopeMode(address, static_cast<std::uint8_t>(ScopeMode::ScrollF), kSub),
-               "sub.scope.mode", IcomCivScheduler::Priority::Operator);
     requestCompanionWindow(static_cast<double>(sub.centerHz), sub.spanHz * 2.0);
+    if (sub.windowTarget) { writeCompanionWindow(/*selectMode=*/true); }
     m_companion.nextWatchMs = nowMs() + kWatchPollMs;
+    syncRadioScreen();
     qCInfo(lcIcomPan) << "SUB receiver opened at" << sub.frequencyHz << "Hz";
 }
 
 bool IcomCivBackend::closeCompanionSub()
 {
     if (!m_companion.open) { return false; }
-    const bool owned = m_companion.watchOwned;
+    const bool turnOff = m_companion.watch != false;
     m_companion.open = false;
     m_companion.watchOwned = false;
+    m_sweepPlayout = {};
     ++m_companion.epoch;
     m_companion.jobs.clear();
     m_companion.windowFlushScheduled = false;
@@ -265,11 +273,13 @@ bool IcomCivBackend::closeCompanionSub()
     emit sliceRemoved(kSub);
     emit panRemoved(QString::number(kSub));
     emit meterRemoved(kSubMeterIndex);
+    syncRadioScreen();
     if (m_session && m_connected) {
         queueWrite(buildFrameSub(m_session->civAddress(), cmd::kScope, scope::kMainSub,
                                  std::array<std::uint8_t, 1>{0}),
                    "sub.scope.band", IcomCivScheduler::Priority::Operator);
-        if (owned) {
+        if (turnOff) {
+            // One band, as holding the radio's lower volume knob does.
             sendUserCommand(cmdSetFunction(m_session->civAddress(), kFnDualwatch, 0));
             m_companion.watch = false;
         }
@@ -313,7 +323,12 @@ void IcomCivBackend::startCompanionVisit(qint64 now)
         for (const auto& frame : job.frames) { m_companion.steps.push_back(frame); }
     }
     if (now >= m_companion.nextPollMs) {
-        m_companion.nextPollMs = now + kPollIntervalMs;
+        m_companion.nextPollMs = now + (m_companion.opening || now < m_companion.heardUntilMs
+                                            ? kPollIntervalMs : kQuietPollIntervalMs);
+        if (m_companionSteady && !m_companion.opening) {
+            m_companion.nextPollMs = now + (m_dualFocus == kSub ? kSteadyPollIntervalMs
+                                                                : kSteadyOtherPollIntervalMs);
+        }
         if (m_companion.opening) {
             m_companion.steps.push_back(cmdReadFrequency(address));
             m_companion.steps.push_back(cmdReadMode(address));
@@ -808,10 +823,116 @@ void IcomCivBackend::turnCompanionScope(qint64 now)
     }
     if (now < c.nextScopeTurnMs || m_civScheduler.hasQueuedOrInFlight("sub.scope.band")) { return; }
     c.nextScopeTurnMs = now + kScopeTurnMs;
-    c.scopeBand ^= 1;
+    std::uint8_t band = c.scopeBand ^ 1;
+    if (m_companionSteady) {
+        // Stay on the active band, except to show SUB a window it asked for.
+        band = m_receivers[kSub].windowTarget || m_receivers[kSub].scopeFrames == 0
+            ? kSub : static_cast<std::uint8_t>(m_dualFocus);
+        if (band == c.scopeBand && c.scopeBandSent) { return; }
+    }
+    c.scopeBand = band;
+    c.scopeBandSent = true;
+    // Count a band's sweeps from one of its turns to the next: the last ones of
+    // a turn can arrive after the switch.
+    if (SweepPlayout& play = m_sweepPlayout[band]; play.burst > 0) {
+        play.lastBurst = std::exchange(play.burst, 0);
+    }
     queueWrite(buildFrameSub(m_session->civAddress(), cmd::kScope, scope::kMainSub,
                              std::array<std::uint8_t, 1>{c.scopeBand}),
                "sub.scope.band", IcomCivScheduler::Priority::Control);
+}
+
+void IcomCivBackend::setSteadyRadioDisplay(bool steady)
+{
+    m_companionSteady = steady;
+    syncRadioScreen();
+    m_companion.nextScopeTurnMs = 0;
+    m_companion.nextPollMs = 0;
+}
+
+void IcomCivBackend::setDimRadioScreen(bool dim)
+{
+    m_companionDimScreen = dim;
+    syncRadioScreen();
+}
+
+// Dim: read what it is, then write. Restore: write back what was read.
+void IcomCivBackend::syncRadioScreen()
+{
+    if (!hasCompanionSub() || !m_session || !m_connected) { return; }
+    const auto address = m_session->civAddress();
+    auto& settings = AppSettings::instance();
+    const bool dim = m_companion.open && m_companionDimScreen && !m_companionSteady;
+    if (dim) {
+        if (m_radioScreenLevel) { return; }
+        const auto read = cmdReadLevel(address, kScreenLevel);
+        queueRead(read, semanticKey(read), IcomCivScheduler::Priority::Operator);
+    } else {
+        bool kept = false;
+        const int level = m_radioScreenLevel ? *m_radioScreenLevel
+            : settings.value(kScreenRestoreKey, "").toString().toInt(&kept);
+        if (!m_radioScreenLevel && !kept) { return; }
+        m_radioScreenLevel.reset();
+        queueWrite(cmdSetLevel(address, kScreenLevel, level), "radio.screen",
+                   IcomCivScheduler::Priority::Operator);
+        settings.setValue(kScreenRestoreKey, "");
+        settings.save();
+    }
+    pumpCiv(nowMs());
+}
+
+void IcomCivBackend::handleRadioScreenLevel(int raw)
+{
+    if (m_radioScreenLevel || !m_companion.open || !m_companionDimScreen || m_companionSteady) { return; }
+    auto& settings = AppSettings::instance();
+    if (raw <= kDimmedScreen) {
+        // Already dark, perhaps from a run that ended badly.
+        bool kept = false;
+        const int before = settings.value(kScreenRestoreKey, "").toString().toInt(&kept);
+        if (!kept) { return; }
+        raw = before;
+    }
+    m_radioScreenLevel = raw;
+    settings.setValue(kScreenRestoreKey, QString::number(raw));
+    settings.save();
+    queueWrite(cmdSetLevel(m_session->civAddress(), kScreenLevel, kDimmedScreen), "radio.screen",
+               IcomCivScheduler::Priority::Operator);
+}
+
+void IcomCivBackend::publishSweep(int receiver, const QByteArray& bins, std::int64_t startHz,
+                                  std::int64_t endHz)
+{
+    SweepPlayout& play = m_sweepPlayout[receiver];
+    const bool spread = m_companion.open && !m_companionSteady && !m_keyed && endHz > startHz
+        && play.startHz == startHz && play.endHz == endHz;
+    play.startHz = startHz;
+    play.endHz = endHz;
+    if (!spread) {
+        // The view just moved (or is moving): older pictures would be in the wrong place.
+        play.frames.clear();
+        play.burst = 0;
+        emit spectrumFrameReady(receiver, bins);
+        return;
+    }
+    ++play.burst;
+    play.frames.push_back(bins);
+    playCompanionSweeps(nowMs());
+}
+
+void IcomCivBackend::playCompanionSweeps(qint64 now)
+{
+    for (int receiver = 0; receiver < 2; ++receiver) {
+        SweepPlayout& play = m_sweepPlayout[receiver];
+        if (play.frames.empty() || now < play.nextMs) { continue; }
+        // A turn each way, shared among the sweeps one turn brings.
+        const int count = std::clamp(std::max(play.lastBurst, 1), 1, 20);
+        while (static_cast<int>(play.frames.size()) > count + 3) { play.frames.pop_front(); }
+        const int behind = static_cast<int>(play.frames.size()) > count ? 2 : 1;
+        play.nextMs = now + 2 * kScopeTurnMs / count / behind;
+        const QByteArray bins = std::move(play.frames.front());
+        play.frames.pop_front();
+        emit spectrumFrameReady(receiver, bins);
+    }
 }
 
 // The sweep's own frequencies say which band it is. MAIN and SUB never share one.
@@ -834,7 +955,7 @@ bool IcomCivBackend::handleCompanionSweep(const ScopeFrame& sweep)
     }
     ++sub.scopeFrames;
     sub.lastScopeAtMs = now;
-    if (sub.scopeMode != sweep.mode) {
+    if (sub.scopeMode != sweep.mode && !sub.windowTarget) {
         sub.scopeMode = sweep.mode;
         publishCompanionScopeMode();
     }
@@ -844,18 +965,27 @@ bool IcomCivBackend::handleCompanionSweep(const ScopeFrame& sweep)
         const bool arrived = std::llabs(sweep.startHz - static_cast<std::int64_t>(t.lowerHz)) <= 200
             && std::llabs(sweep.endHz - static_cast<std::int64_t>(t.upperHz)) <= 200;
         if (!arrived && now < sub.windowHoldUntilMs) {
-            emit spectrumFrameReady(kSub, asBytes(remapToWindow(bins, sweep.startHz, sweep.endHz,
+            publishSweep(kSub, asBytes(remapToWindow(bins, sweep.startHz, sweep.endHz,
                 static_cast<std::int64_t>(t.lowerHz), static_cast<std::int64_t>(t.upperHz),
                 static_cast<float>(m_scopeCal.floorDbm - m_scopeCal.referenceDb))));
             return true;
         }
+        if (!arrived && m_companion.windowRetries < 2) {
+            // SUB is on the radio's screen right now, so this time it takes.
+            ++m_companion.windowRetries;
+            qCInfo(lcIcomPan) << "SUB scope shows" << sweep.startHz << "-" << sweep.endHz
+                              << "Hz instead; asking again";
+            writeCompanionWindow(/*selectMode=*/true);
+            return true;
+        }
+        m_companion.windowRetries = 0;
         sub.windowTarget.reset();
     }
     sub.centerHz = sweep.centreHz();
     sub.spanHz = sweep.bandwidthHz() / 2;
     emit panCenterBandwidthChanged(QString::number(kSub), sub.centerHz / 1e6,
                                    sweep.bandwidthHz() / 1e6);
-    emit spectrumFrameReady(kSub, asBytes(bins));
+    publishSweep(kSub, asBytes(bins), sweep.startHz, sweep.endHz);
     return true;
 }
 
@@ -889,15 +1019,33 @@ void IcomCivBackend::requestCompanionWindow(double centreHz, double widthHz)
         m_companion.windowFlushScheduled = false;
         ReceiverState& state = m_receivers[kSub];
         if (!m_companion.open || !state.windowTarget || !m_session || !m_connected) { return; }
-        const qint64 now = nowMs();
-        state.lastWindowWriteMs = now;
-        state.windowHoldUntilMs = now + kEdgeHoldMs;
-        state.blankSweepUntilMs = now + 1000;
-        queueWrite(cmdScopeFixedEdge(m_session->civAddress(), state.windowRange, kEdgeSlot,
-                                     state.windowTarget->lowerHz, state.windowTarget->upperHz),
-                   "sub.scope.edgewin", IcomCivScheduler::Priority::Operator);
-        pumpCiv(now);
+        writeCompanionWindow(/*selectMode=*/false);
     });
+}
+
+// The window goes into the slot before the slot and mode are selected, so the
+// radio never shows what the slot held before.
+void IcomCivBackend::writeCompanionWindow(bool selectMode)
+{
+    ReceiverState& sub = m_receivers[kSub];
+    const qint64 now = nowMs();
+    const auto address = m_session->civAddress();
+    sub.lastWindowWriteMs = now;
+    sub.windowHoldUntilMs = now + kEdgeHoldMs;
+    sub.blankSweepUntilMs = now + 1000;
+    m_companion.windowRetries = selectMode ? m_companion.windowRetries : 0;
+    qCInfo(lcIcomPan) << "SUB scope window" << sub.windowTarget->lowerHz << "-"
+                      << sub.windowTarget->upperHz << "Hz, mode" << static_cast<int>(sub.scopeMode);
+    queueWrite(cmdScopeFixedEdge(address, sub.windowRange, kEdgeSlot, sub.windowTarget->lowerHz,
+                                 sub.windowTarget->upperHz),
+               "sub.scope.edgewin", IcomCivScheduler::Priority::Operator);
+    if (selectMode) {
+        queueWrite(cmdScopeEdgeNumber(address, kEdgeSlot, kSub), "sub.scope.edge",
+                   IcomCivScheduler::Priority::Operator);
+        queueWrite(cmdScopeMode(address, static_cast<std::uint8_t>(sub.scopeMode), kSub),
+                   "sub.scope.mode", IcomCivScheduler::Priority::Operator);
+    }
+    pumpCiv(now);
 }
 
 void IcomCivBackend::followCompanionVfo(std::uint64_t previousHz, bool commanded)
@@ -974,6 +1122,22 @@ void IcomCivBackend::onCompanionAudio(const std::vector<float>& interleaved)
         || interleaved.size() > static_cast<std::size_t>(PcmFrame::kMaxFrames) * 2
         || !std::ranges::all_of(interleaved, [](float v) { return std::isfinite(v); })) { return; }
     const std::size_t frames = interleaved.size() / 2;
+    if (m_companion.open && !m_companionSteady) {
+        // The radio silences SUB's channel when its squelch closes.
+        bool heard = false;
+        for (std::size_t i = 1; i < interleaved.size() && !heard; i += 2) {
+            heard = std::abs(interleaved[i]) > 1e-4f;
+        }
+        if (heard) {
+            const qint64 now = nowMs();
+            if (now >= m_companion.heardUntilMs) { m_companion.nextPollMs = std::min(m_companion.nextPollMs, now); }
+            m_companion.heardUntilMs = now + kHeardHoldMs;
+            m_companion.quietShown = false;
+        } else if (!m_companion.quietShown && nowMs() >= m_companion.heardUntilMs) {
+            m_companion.quietShown = true;
+            m_companion.nextPollMs = 0; // one last look, so the S-meter falls back
+        }
+    }
     const bool open = m_companion.open;
     std::array<QByteArray, 2> streams;
     for (int receiver = 0; receiver < 2; ++receiver) {

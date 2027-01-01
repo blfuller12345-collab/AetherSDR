@@ -34,6 +34,7 @@
 #include "core/CtcssTones.h"
 #include "core/DtcsCodes.h"
 #include "core/aprs/AprsPacket.h"
+#include "core/AppSettings.h"
 #include "core/Resampler.h"
 #include "core/TxVoiceProcessor.h"
 #include "core/tnc/Ax25AudioCapture.h"
@@ -1166,6 +1167,12 @@ void IcomCivBackend::finishStandbyDisconnect(const QString& message)
 
 void IcomCivBackend::sendDisconnectSafetyWrites(bool abortCw)
 {
+    if (hasCompanionSub() && m_radioScreenLevel) {
+        queueEmergencyWriteNoReply(cmdSetLevel(m_session->civAddress(), 0x19, *m_radioScreenLevel),
+                                   "radio.screen");
+        m_radioScreenLevel.reset();
+        AppSettings::instance().setValue("Ic9700ScreenRestore", "");
+    }
     if (hasCompanionSub() && m_companion.phase != CompanionPhase::Idle
         && m_companion.phase != CompanionPhase::Draining) {
         // Leave the radio on MAIN. Ahead of the unkey, which acts on the radio.
@@ -1768,6 +1775,7 @@ bool IcomCivBackend::adoptCivIdentity(std::uint8_t address, std::uint8_t modelId
         main.inCapture = !hasSelectedBandDualwatch();
         emit sliceChanged(sliceId(), main);
         sendConnectReadBurst();
+        syncRadioScreen(); // a screen left dimmed by a run that ended badly
     }
     applyScopeStartup();
     qCInfo(lcIcomAddr) << "CI-V identity: model ID" << Qt::hex << modelId
@@ -3423,7 +3431,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                 if (sweep->bandwidthHz() > 0) {
                     const float fill =
                         static_cast<float>(m_scopeCal.floorDbm - m_scopeCal.referenceDb);
-                    emit spectrumFrameReady(0, floatBytes(remapToWindow(
+                    publishSweep(0, floatBytes(remapToWindow(
                         dbm, sweep->startHz, sweep->endHz, static_cast<std::int64_t>(t.lowerHz),
                         static_cast<std::int64_t>(t.upperHz), fill)));
                 }
@@ -3478,7 +3486,7 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         emit panCenterBandwidthChanged(panId(),
                                        static_cast<double>(sweep->centreHz()) / 1e6,
                                        static_cast<double>(sweep->bandwidthHz()) / 1e6);
-        emit spectrumFrameReady(0, floatBytes(dbm));
+        publishSweep(0, floatBytes(dbm), sweep->startHz, sweep->endHz);
         return;
     }
 
@@ -3925,6 +3933,10 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         if (!raw)
             return;
         const int pct = levelRawToPercent(*raw);
+        if (hasCompanionSub() && frame.sub == 0x19) {
+            handleRadioScreenLevel(*raw);
+            return;
+        }
         switch (frame.sub) {
         case level::kPbtInner:
         case level::kPbtOuter: {
@@ -9300,6 +9312,7 @@ void IcomCivBackend::onMeterTick()
     }
 
     turnCompanionScope(now);
+    playCompanionSweeps(now);
     if (hasSelectedBandDualwatch()) {
         pumpCiv(now);
         return;

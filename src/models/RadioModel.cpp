@@ -10231,6 +10231,26 @@ void RadioModel::publishLocalMemories()
         << "RadioModel: published" << stored.size() << "memories from the local bank";
 }
 
+bool RadioModel::hasDualBandSwitch() const
+{
+    return isConnected() && m_backend && m_backend->hasDualBandSwitch();
+}
+
+void RadioModel::setDimRadioScreen(bool dim)
+{
+    if (m_backend) { m_backend->setDimRadioScreen(dim); }
+}
+
+void RadioModel::setSteadyRadioDisplay(bool steady)
+{
+    if (m_backend) { m_backend->setSteadyRadioDisplay(steady); }
+}
+
+bool RadioModel::dualBandsOpen() const
+{
+    return m_backend && m_backend->receiversHoldSeparateBands();
+}
+
 SliceModel* RadioModel::sliceHoldingBand(double mhz) const
 {
     if (!m_backend || !m_backend->receiversHoldSeparateBands()) { return nullptr; }

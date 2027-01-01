@@ -770,6 +770,10 @@ public:
     // The receiver already on mhz's band, on a radio that refuses to put two
     // receivers on one band. Null on every other radio, and when none is.
     SliceModel* sliceHoldingBand(double mhz) const;
+    bool hasDualBandSwitch() const;   // IC-9700: one band or both
+    bool dualBandsOpen() const;
+    void setSteadyRadioDisplay(bool steady);
+    void setDimRadioScreen(bool dim);
     void createAudioStream();
     // An operator CLICK on the PC Audio button. On an Icom this asks the radio
     // to switch its voice-mode modulation input, which Principle II permits

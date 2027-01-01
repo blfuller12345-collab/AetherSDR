@@ -1,7 +1,10 @@
 #pragma once
 
 #include <QHash>
+#include <QList>
+#include <QPair>
 #include <QString>
+#include <QStringList>
 
 namespace AetherSDR {
 
@@ -16,6 +19,12 @@ public:
         // The program was closed on this radio, so the saved last-session
         // profile is newer than the named one.
         bool closedHere{false};
+        // IC-9700: the canvas for one band and the one for both. Empty: the
+        // DUAL button leaves the canvas alone.
+        QString singleWorkspace;
+        QString dualWorkspace;
+        bool bandWorkspacesChosen{false};   // by name or by the operator
+        QStringList hiddenWorkspaces;       // not offered on this radio
         bool operator==(const Setup&) const = default;
     };
     enum class ProfileLoad { None, Named, LastSession };
@@ -25,6 +34,11 @@ public:
     Setup setup(const QString& key) const { return m_setups.value(key); }
     bool setWorkspace(const QString& key, const QString& workspace);
     bool setProfile(const QString& key, const QString& profile);
+    // First use: a canvas with "Dual" in its name is for both bands, and the
+    // one with the same name without it is for one ("Icom Dual" and "Icom").
+    bool adoptBandWorkspaces(const QString& key, const QList<QPair<QString, QString>>& idsAndNames);
+    bool setWorkspaceHidden(const QString& key, const QString& workspace, bool hidden);
+    bool setBandWorkspace(const QString& key, bool dual, const QString& workspace);
     void setClosedHere(const QString& key, bool closed);
 
     // Which global profile a newly connected radio should load. `chosen` is a
