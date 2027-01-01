@@ -286,6 +286,9 @@ public:
         }
         return ReceiveDispatch::Dispatched;
     }
+    // True while two receivers are open and the radio refuses to put both on one
+    // band. "Go to 70 cm" then means the receiver already there, not a retune.
+    virtual bool receiversHoldSeparateBands() const { return false; }
     virtual ReceiveDispatch requestPanLifecycle(const PanLifecycleRequest& request,
         const PanLifecycleCompletion& = {}, const RadioControlFence& current = {})
     {

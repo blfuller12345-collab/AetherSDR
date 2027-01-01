@@ -1308,6 +1308,7 @@ set(CORE_SOURCES
     src/core/backends/icom/IcomControls.cpp  # the CI-V control registry (controls.map / controls.scrub)
     src/core/backends/icom/IcomCivBackend.cpp # IcomCIV (IRadioBackend impl)
     src/core/backends/icom/IcomCivBackend_DualReceiver.cpp
+    src/core/backends/icom/IcomCivBackend_CompanionSub.cpp
     src/core/backends/icom/IcomSettings.cpp  # owned config, "Icom" root key (Principle V)
     src/core/backends/icom/IcomCredentials.cpp # password -> keychain, NEVER settings
     # Remote aetherd engines (family "aetherd", docs/aetherd-remote-backend.md):

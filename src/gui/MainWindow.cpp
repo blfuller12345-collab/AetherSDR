@@ -8049,6 +8049,11 @@ void MainWindow::updateBandStackIndicator()
 bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPanId)
 {
     auto* slice = preferredMemorySlice(preferredPanId);
+    if (const auto memory = m_radioModel.memories().constFind(memoryIndex);
+        memory != m_radioModel.memories().constEnd()) {
+        // IC-9700: a 70 cm memory belongs to the receiver that holds 70 cm.
+        if (SliceModel* holder = m_radioModel.sliceHoldingBand(memory->freq)) { slice = holder; }
+    }
     if (!slice) {
         statusBar()->showMessage(
             preferredPanId.isEmpty()
@@ -9578,7 +9583,9 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
     updateSplitState();
 
     // TX follows active slice (#441) — auto-assign TX when switching slices
+    // Not on a radio whose second receiver cannot transmit (IC-9700 SUB).
     if (!m_splitActive && sliceId != prevId && !s->isTxSlice()
+        && !m_radioModel.sliceHoldingBand(s->frequency())
         && AppSettings::instance().value("TxFollowsActiveSlice", "False").toString() == "True") {
         s->setTxSlice(true);
     }

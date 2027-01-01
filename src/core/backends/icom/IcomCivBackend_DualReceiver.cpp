@@ -744,7 +744,8 @@ void IcomCivBackend::writeDualMode(int receiver, CivMode mode, std::uint8_t data
 
 void IcomCivBackend::setActiveSlice(int receiver)
 {
-    if (!hasDualReceivers() || receiver < 0 || receiver > 1 || !m_receivers[receiver].visible) { return; }
+    if ((!hasDualReceivers() && !m_companion.open) || receiver < 0 || receiver > 1
+        || !m_receivers[receiver].visible) { return; }
     const bool changed = m_dualFocus != receiver;
     m_dualFocus = receiver;
     if (changed) { publishCapabilities(); }
@@ -1245,6 +1246,7 @@ void IcomCivBackend::publishDualPan(int receiver)
 
 bool IcomCivBackend::createPanadapter()
 {
+    if (hasCompanionSub()) { return openCompanionSub(); }
     if (!hasDualReceivers() || !m_session || !m_connected || m_keyed || !m_dualInitialized
         || m_receivers[1].visible || m_dualPanOpening || m_dualPanClosing) { return false; }
     m_dualPanOpening = true;
@@ -1312,6 +1314,7 @@ void IcomCivBackend::settleDualPanLifecycle()
 
 bool IcomCivBackend::removePanadapter(const QString& id)
 {
+    if (hasCompanionSub()) { return id == QLatin1String("1") && !m_keyed && closeCompanionSub(); }
     if (!hasDualReceivers() || id != QLatin1String("1") || !m_session || !m_connected || m_keyed
         || !m_receivers[1].visible || m_dualPanOpening || m_dualPanClosing) { return false; }
     const auto paneEpoch = ++m_dualPaneEpoch;

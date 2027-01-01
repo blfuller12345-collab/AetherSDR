@@ -63,7 +63,7 @@ int main(int argc, char** argv)
         const int before = publications;
         IcomCivBackendTestAccess::selectModel(backend, model);
         const RadioCapabilities caps = backend.capabilities();
-        const int expected = model.hasScope ? (profileFor(model).dualReceiver ? 2 : 1) : 0;
+        const int expected = model.hasScope ? (profileFor(model).dualReceiver || profileFor(model).companionSub ? 2 : 1) : 0;
         const int expectedSlices = model.civAddress == 0xBA ? 1 : model.receivers;
         dualScopeModels += model.hasScope && model.receivers > 1;
         noScopeModels += !model.hasScope;

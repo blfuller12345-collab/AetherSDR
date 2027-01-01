@@ -348,6 +348,8 @@ struct IcomModelProfile {
     std::span<const std::string_view> modes{};
     std::span<const std::string_view> receiveOnlyModes{};
     bool selectedBandDualwatch = false;
+    // SUB is reached only by selecting it (07 D1), never by address.
+    bool companionSub = false;
     std::optional<int> networkAfIfItem{};
     bool hasCompositeSquelch = false;
     bool useMk2CwSpeedTable = false;

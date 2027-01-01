@@ -143,6 +143,10 @@ public:
     void setInteractiveQuietUntil(std::int64_t nowMs, std::int64_t durationMs) noexcept;
     [[nodiscard]] bool isInteractiveQuiet(std::int64_t nowMs) const noexcept;
     void setTxActive(bool active) noexcept;
+    // Hold every request except a transmit write (key, unkey, CW, tuner).
+    // Used while CI-V is pointed at SUB, where a MAIN write would land wrong.
+    void setTransmitWritesOnly(bool only) noexcept { m_transmitWritesOnly = only; }
+    [[nodiscard]] bool hasTransmitWriteQueued() const noexcept;
     [[nodiscard]] bool isTxActive() const noexcept { return m_txActive; }
 
     // Return every request removed by reset with its terminal disposition.
@@ -208,6 +212,7 @@ private:
     };
     [[nodiscard]] QueuePriorities queuePriorities(std::int64_t nowMs) const noexcept;
     [[nodiscard]] static bool isWriteRequest(const Request& request) noexcept;
+    [[nodiscard]] static bool isTransmitWrite(const Request& request) noexcept;
     [[nodiscard]] static bool sameReplyShape(const Request& a, const Request& b) noexcept;
     [[nodiscard]] bool isPausedBackgroundRead(const Request& request,
                                               std::int64_t nowMs) const noexcept;
@@ -238,6 +243,7 @@ private:
     int m_readTimeoutMs = kReadTimeoutMs;
     std::size_t m_maxReadInFlight = 1;
     bool m_txActive = false;
+    bool m_transmitWritesOnly = false;
     // Background aging may win one meter-band slot, then yields until an
     // actual meter is dispatched. PTT/operator traffic does not reset it.
     bool m_backgroundSinceMeter = false;

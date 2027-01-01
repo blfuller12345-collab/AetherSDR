@@ -355,7 +355,8 @@ RadioCapabilities IcomCivBackend::capabilities() const
         c.panDisplayControl->fields.remove(PanDisplayField::RfGain);
     }
     c.sessionControl = std::nullopt;
-    c.panLifecycleControl = hasDualReceivers()
+    const bool companion = hasCompanionSub();
+    c.panLifecycleControl = hasDualReceivers() || companion
         ? std::optional{PanLifecycleControl{PanLifecycleControl::Creation::Native,
             {PanLifecycleAction::Create, PanLifecycleAction::Remove}}} : std::nullopt;
     c.audioStreamControl = std::nullopt;
@@ -365,7 +366,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
 
     c.canCreateSlices = false;
     c.maxSlices = profile.selectedBandDualwatch ? 1 : m.receivers;
-    c.maxPanadapters = m.hasScope ? (hasDualReceivers() ? 2 : 1) : 0;
+    c.maxPanadapters = m.hasScope ? (hasDualReceivers() || companion ? 2 : 1) : 0;
     c.tuningMinHz = static_cast<double>(m.tuningMinHz);
     c.tuningMaxHz = static_cast<double>(m.tuningMaxHz);
     c.sliceFrequencyControl = {SliceFrequencyControl::Authority::Radio,
@@ -377,7 +378,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
     using AudioField = SliceAudioRequest::Field;
     // Only the dual-receiver monitor implements per-slice mute and pan.
     // The single-receiver path accepts gain alone.
-    c.sliceAudioControl = hasDualReceivers()
+    c.sliceAudioControl = hasDualReceivers() || (companion && m_session && m_session->rxChannels() == 2)
         ? SliceAudioControl{{AudioField::Gain, AudioField::Mute, AudioField::Pan}}
         : SliceAudioControl{{AudioField::Gain}};
     c.receiveAudioExport = std::nullopt;
@@ -612,6 +613,12 @@ RadioCapabilities IcomCivBackend::capabilities() const
         } else {
             c.rxFilterControl = makeControl(currentLadderMode().toStdString(), m_filter,
                                             passbandWidthIsCurrent() ? m_ifWidthHz : 0);
+            if (m_companion.open && m_receivers[1].modeKnown) {
+                const ReceiverState& sub = m_receivers[1];
+                c.sliceFilterControls.insert(0, c.rxFilterControl);
+                c.sliceFilterControls.insert(1, makeControl(filterMode(sub.mode, sub.data != 0),
+                                                            sub.filter, 0));
+            }
         }
         if (!hasDualReceivers()) {
             auto widths = filterWidthsForMode(currentLadderMode().toStdString());
@@ -1150,6 +1157,12 @@ void IcomCivBackend::finishStandbyDisconnect(const QString& message)
 
 void IcomCivBackend::sendDisconnectSafetyWrites(bool abortCw)
 {
+    if (hasCompanionSub() && m_companion.phase != CompanionPhase::Idle
+        && m_companion.phase != CompanionPhase::Draining) {
+        // Leave the radio on MAIN. Ahead of the unkey, which acts on the radio.
+        m_session->sendCiv(buildFrameSub(m_session->civAddress(), cmd::kVfoControl, 0xd0));
+        m_companion.phase = CompanionPhase::Idle;
+    }
     if (!m_model->isKnown() || m_model->hasTransmit) {
         if (abortCw) {
             queueEmergencyWriteNoReply(cmdAbortCwMessage(m_session->civAddress()), "cw.message");
@@ -1219,6 +1232,7 @@ void IcomCivBackend::disconnectRadio()
     m_scope = ScopeDecoder{};
     m_scopeCal = ScopeCalibration{};
     m_receivers = {};
+    m_companion = {};
     m_antennaConnectorModes = {1, -1, -1, -1};
     m_rxAntennaConnectorMode = -1;
     m_lastDualAntennaPoll.reset();
@@ -2560,6 +2574,10 @@ void IcomCivBackend::publishZoomPlacement(bool force)
 
 void IcomCivBackend::setPanScopeMode(const QString& id, int index)
 {
+    if (hasCompanionSub() && id != panId()) {
+        if (m_companion.open && id == QLatin1String("1")) { setCompanionScopeMode(index); }
+        return;
+    }
     if (hasSelectedBandDualwatch() && (id != panId() || m_confirmedScopeSource != 0)) {
         putBackScopeView();
         return;
@@ -3068,6 +3086,21 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
     if (hasDualReceivers() && handleDualReceiverFrame(frame)) {
         return;
     }
+    if (handleCompanionVisitFrame(frame)) {
+        return;
+    }
+    if (m_companion.open && frame.to == kBroadcastAddress
+        && (frame.cmd == cmd::kSetFreqTrx || frame.cmd == cmd::kSetModeTrx)) {
+        // An unsolicited change does not say which band it is from. Ask both.
+        m_lastTransceiveAtMs = nowMs();
+        m_companion.nextPollMs = 0;
+        const auto address = m_session->civAddress();
+        for (const auto& read : {cmdReadFrequency(address), cmdReadVfoMode(address)}) {
+            queueRead(read, semanticKey(read), IcomCivScheduler::Priority::Control);
+        }
+        pumpCiv(nowMs());
+        return;
+    }
     if (frame.cmd == cmd::kReadId) {
         if (!parseModelIdReply(frame)) {
             return;
@@ -3118,13 +3151,17 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
     const auto sweep = m_scope.feed(frame);
     warnScopeRejection(m_scope);
     if (sweep) {
+        if (handleCompanionSweep(*sweep)) {
+            return;
+        }
         // Before identity the decoder can recognize a canonical sweep.
         // Keep the radio's current reference level when the geometry changes.
         const ScopeGeometry& geom = m_scope.geometry();
         if (!m_scope.geometryLocked()) {
             m_scopeCal.spanDb = ScopeCalibration::forGeometry(geom).spanDb;
         }
-        if (profileFor(*m_model).scope.mainSubSelector && sweep->selector != m_scopeSelector) {
+        if (!m_companion.open && profileFor(*m_model).scope.mainSubSelector
+            && sweep->selector != m_scopeSelector) {
             if (m_scopeSelectorSeenAtMs
                 && nowMs() - *m_scopeSelectorSeenAtMs < kScopeSelectorSwitchMs) {
                 return;
@@ -3455,6 +3492,9 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             m_lastTransceiveAtMs = frameAtMs;
         }
         if (auto hz = decodeFreq(frame.data)) {
+            if (hasCompanionSub() && companionRejectsMainFrequency(*hz)) {
+                return;
+            }
             confirmState(QStringLiteral("frequency"), QVariant::fromValue<qulonglong>(*hz));
             const std::uint64_t previousHz = m_frequencyHz;
             const auto oldPreampLabels = preampLabelsFor(*m_model, m_frequencyHz);
@@ -3790,6 +3830,10 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         if (frame.hasSub && (frame.sub == repeaterAccess::kFunction
                              || frame.sub == func::kRepeaterTone)) {
             m_confirmedState.remove(QStringLiteral("fmTone"));
+        }
+        if (hasCompanionSub() && frame.hasSub && (frame.sub == 0x59 || frame.sub == 0x5a)) {
+            handleCompanionState(frame);
+            return;
         }
         const auto confirmTone = [this, &frame](bool active) {
             const auto read = cmdReadFunction(frame.from, frame.sub);
@@ -4714,6 +4758,7 @@ void IcomCivBackend::onAudio(const std::vector<float>& mono)
     if (!m_connected || m_civReported == 0 || m_civAmbiguous) { return; }
     if (m_session && m_session->rxChannels() == 2) {
         if (hasDualReceivers()) { onDualAudio(mono); }
+        else if (hasCompanionSub()) { onCompanionAudio(mono); }
         return;
     }
     if ((hasDualReceivers() || hasSelectedBandDualwatch()) && m_lanOutput != 0) { return; }
@@ -5168,6 +5213,7 @@ void IcomCivBackend::pumpCiv(qint64 nowMs)
         });
         refreshAntennaReplayPermits(nowMs);
     }
+    m_civScheduler.setTransmitWritesOnly(serviceCompanionSub(nowMs));
     constexpr int kMaxDispatchBurst = 8;
     for (int count = 0; count < kMaxDispatchBurst; ++count) {
         auto dispatch = m_civScheduler.takeNext(nowMs);
@@ -5600,6 +5646,10 @@ void IcomCivBackend::scheduleFrequencyRestore()
 
 void IcomCivBackend::setSliceFrequency(int receiver, double hz)
 {
+    if (hasCompanionSub() && receiver != 0) {
+        if (m_companion.open && receiver == 1) { setCompanionFrequency(hz); }
+        return;
+    }
     if (hasDualReceivers()) {
         if (!m_session || !m_connected || receiver < 0 || receiver > 1 || !std::isfinite(hz)
             || hz < m_model->tuningMinHz || hz > m_model->tuningMaxHz) { return; }
@@ -5646,6 +5696,10 @@ void IcomCivBackend::setSliceFrequency(int receiver, double hz)
 
 void IcomCivBackend::requestSliceTune(int sliceId, const SliceTuneRequest& request)
 {
+    if (hasCompanionSub() && sliceId != 0) {
+        setSliceFrequency(sliceId, request.frequencyHz);
+        return;
+    }
     setSliceFrequency(sliceId, request.frequencyHz);
     if (hasSelectedBandDualwatch() && (sliceId != 0 || m_confirmedScopeSource != 0)) { return; }
     if (hasDualReceivers()) {
@@ -5674,6 +5728,10 @@ void IcomCivBackend::requestSliceTune(int sliceId, const SliceTuneRequest& reque
 
 void IcomCivBackend::setSliceMode(int receiver, const QString& mode)
 {
+    if (hasCompanionSub() && receiver != 0) {
+        if (m_companion.open && receiver == 1) { setCompanionMode(mode); }
+        return;
+    }
     if (hasDualReceivers()) {
         if (receiver < 0 || receiver > 1) { return; }
         bool data = false;
@@ -5738,6 +5796,13 @@ void IcomCivBackend::requestSliceFilter(int receiver, const SliceFilterRequest& 
 
 void IcomCivBackend::setSliceFilter(int receiver, int lowHz, int highHz)
 {
+    if (hasCompanionSub() && receiver != 0) {
+        if (m_companion.open && receiver == 1 && m_receivers[1].modeKnown) {
+            setCompanionFilter(filterForWidthHz(filterMode(m_receivers[1].mode, m_receivers[1].data != 0),
+                                                std::abs(highHz - lowHz)));
+        }
+        return;
+    }
     if (hasSelectedBandDualwatch()) {
         if (receiver == 0 && m_mainModeConfirmed) { publishModeState(); }
         return;
@@ -5796,6 +5861,10 @@ void IcomCivBackend::setSliceFilter(int receiver, int lowHz, int highHz)
 
 void IcomCivBackend::setSliceFilterPreset(int receiver, int presetId)
 {
+    if (hasCompanionSub() && receiver != 0) {
+        if (m_companion.open && receiver == 1) { setCompanionFilter(presetId); }
+        return;
+    }
     if (hasSelectedBandDualwatch()) {
         if (receiver == 0 && presetId >= 1 && presetId <= 3) {
             requestMainVfoEdit(std::nullopt, false, presetId);
@@ -5847,8 +5916,9 @@ void IcomCivBackend::setSliceAgc(int receiver, const QString& mode, int)
 
     if (!capabilities().agcModes.contains(mode.toLower())) {
         SliceDelta delta;
-        delta.agcMode = hasDualReceivers() ? m_receivers[receiver].agcMode : m_agcMode;
-        emit sliceChanged(hasDualReceivers() ? receiver : sliceId(), delta);
+        const bool addressed = hasDualReceivers() || (m_companion.open && receiver == 1);
+        delta.agcMode = addressed ? m_receivers[receiver].agcMode : m_agcMode;
+        emit sliceChanged(addressed ? receiver : sliceId(), delta);
         return;
     }
     const QString m = mode.toUpper();
@@ -5859,12 +5929,20 @@ void IcomCivBackend::setSliceAgc(int receiver, const QString& mode, int)
         value = 3;
     const auto cmd = cmdSetFunction(m_session ? m_session->civAddress() : 0xA4,
                                     func::kAgc, value);
+    if (hasCompanionSub() && receiver != 0) {
+        if (m_companion.open && receiver == 1) { setCompanionFunction(func::kAgc, value); }
+        return;
+    }
     sendUserCommand(hasDualReceivers()
         ? receiverCommand(cmd, static_cast<std::uint8_t>(receiver)) : cmd);
 }
 
 void IcomCivBackend::setPanCenter(const QString& id, double hz, PanCenterIntent intent)
 {
+    if (hasCompanionSub() && id != panId()) {
+        if (m_companion.open && id == QLatin1String("1")) { setCompanionPanCenter(hz, intent); }
+        return;
+    }
     if (hasSelectedBandDualwatch() && (id != panId() || m_confirmedScopeSource != 0)) {
         putBackScopeView();
         return;
@@ -5977,6 +6055,10 @@ void IcomCivBackend::applyPendingScopeCentre()
 
 void IcomCivBackend::setPanBandwidth(const QString& id, double hz)
 {
+    if (hasCompanionSub() && id != panId()) {
+        if (m_companion.open && id == QLatin1String("1")) { setCompanionPanBandwidth(hz); }
+        return;
+    }
     if (hasSelectedBandDualwatch() && (id != panId() || m_confirmedScopeSource != 0)) {
         putBackScopeView();
         return;
@@ -6045,6 +6127,10 @@ void IcomCivBackend::setPanBandwidth(const QString& id, double hz)
 
 void IcomCivBackend::setPanRfGain(const QString& id, int gainDb)
 {
+    if (hasCompanionSub() && id != panId()) {
+        if (m_companion.open && id == QLatin1String("1")) { setCompanionLevel(level::kRf, percentToLevelRaw(std::clamp(gainDb, 0, 100))); }
+        return;
+    }
     if (hasDualReceivers()) {
         bool valid = false;
         const int receiver = id.toInt(&valid);
@@ -6076,6 +6162,10 @@ void IcomCivBackend::queueFrontEndInterlockRead(const std::vector<std::uint8_t>&
 
 void IcomCivBackend::setPanPreamp(const QString& id, int step)
 {
+    if (hasCompanionSub() && id != panId()) {
+        if (m_companion.open && id == QLatin1String("1")) { setCompanionFunction(func::kPreamp, std::clamp(step, 0, std::max(0, static_cast<int>(preampLabelsFor(*m_model, m_receivers[1].frequencyHz).size()) - 1))); }
+        return;
+    }
     int receiver = 0;
     if (hasDualReceivers()) {
         bool ok = false;
@@ -6107,6 +6197,7 @@ void IcomCivBackend::reassertPanPreampWireStep(int step)
 
 void IcomCivBackend::setPanAttenuator(const QString& id, int step)
 {
+    if (hasCompanionSub() && id != panId()) { return; }
     int receiver = 0;
     if (hasDualReceivers()) {
         bool ok = false;
@@ -6159,6 +6250,27 @@ ReceiveDispatch IcomCivBackend::requestSliceControl(int sliceId, const SliceCont
                 "dual.tx-frequency", IcomCivScheduler::Priority::Operator);
             pumpCiv(nowMs());
             return ReceiveDispatch::Dispatched;
+        }
+    }
+    if (m_companion.open && request.valid() && (sliceId == 0 || sliceId == 1)) {
+        if (request.field == Field::ActiveSlice) {
+            setActiveSlice(sliceId);
+            return ReceiveDispatch::LocalOnly;
+        }
+        if (request.field == Field::TxSlice) {
+            // The radio transmits on MAIN only. Put the mark back where it is.
+            const bool wantsSub = std::get<bool>(request.value) == (sliceId == 1);
+            for (int receiver = 0; receiver < 2; ++receiver) {
+                SliceDelta delta;
+                delta.txSlice = receiver == 0;
+                emit sliceChanged(receiver, delta);
+            }
+            if (wantsSub) {
+                emit configurationWarning(tr("The IC-9700 transmits on MAIN only. To transmit on this "
+                    "band, swap the bands on the radio: hold the upper volume knob (M/S) for one second."));
+                return ReceiveDispatch::Unsupported;
+            }
+            return ReceiveDispatch::LocalOnly;
         }
     }
     const bool validSlice = hasDualReceivers() ? (sliceId >= 0 && sliceId <= 1) : (sliceId == 0);
@@ -6330,7 +6442,7 @@ ReceiveDispatch IcomCivBackend::requestTransmitControl(const TransmitControlRequ
 
 ReceiveDispatch IcomCivBackend::requestSliceDsp(int sliceId, const SliceDspRequest& request)
 {
-    const bool validSlice = hasDualReceivers() ? (sliceId >= 0 && sliceId <= 1) : (sliceId == 0);
+    const bool validSlice = hasDualReceivers() || m_companion.open ? (sliceId >= 0 && sliceId <= 1) : (sliceId == 0);
     if (!m_connected || !m_session || !m_model || !validSlice || !request.valid()) {
         return ReceiveDispatch::Unsupported;
     }
@@ -6353,6 +6465,9 @@ ReceiveDispatch IcomCivBackend::requestSliceDsp(int sliceId, const SliceDspReque
 
 ReceiveDispatch IcomCivBackend::requestSliceAudio(int sliceId, const SliceAudioRequest& request)
 {
+    if (hasCompanionSub() && (sliceId != 0 || (m_session && m_session->rxChannels() == 2))) {
+        return requestCompanionAudio(sliceId, request);
+    }
     if (hasDualReceivers()) {
         if (!m_connected || !m_session || sliceId < 0 || sliceId > 1 || !request.valid()) {
             return ReceiveDispatch::Unsupported;
@@ -6392,7 +6507,7 @@ ReceiveDispatch IcomCivBackend::requestSliceSquelch(int sliceId, const SliceSque
     if (request.kind != SliceSquelchRequest::Kind::Manual) {
         return ReceiveDispatch::Unsupported;
     }
-    const bool validSlice = hasDualReceivers() ? (sliceId >= 0 && sliceId <= 1) : (sliceId == 0);
+    const bool validSlice = hasDualReceivers() || m_companion.open ? (sliceId >= 0 && sliceId <= 1) : (sliceId == 0);
     if (!m_connected || !m_session || !m_model || !validSlice || !request.valid()) {
         return ReceiveDispatch::Unsupported;
     }
@@ -6520,6 +6635,13 @@ void IcomCivBackend::setTxMonitor(bool on, int levelPercent)
 
 void IcomCivBackend::setSliceNoiseReduction(int receiver, bool on, int level)
 {
+    if (hasCompanionSub() && receiver != 0) {
+        if (m_companion.open && receiver == 1) {
+            setCompanionFunction(func::kNoiseReduce, on ? 1 : 0);
+            if (on) { setCompanionLevel(level::kNrLevel, nrPercentToRaw(level)); }
+        }
+        return;
+    }
     if (hasDualReceivers() && (receiver < 0 || receiver > 1)) { return; }
 
     const std::uint8_t addr = m_session ? m_session->civAddress() : 0xA4;
@@ -6541,6 +6663,14 @@ void IcomCivBackend::setSliceNoiseReduction(int receiver, bool on, int level)
 void IcomCivBackend::setSliceNoiseBlanker(int receiver, AetherSDR::NoiseBlankerKind kind,
                                           int level, AetherSDR::NoiseBlankerFill fill)
 {
+    if (hasCompanionSub() && receiver != 0) {
+        if (m_companion.open && receiver == 1) {
+            const bool on = kind != AetherSDR::NoiseBlankerKind::Off;
+            setCompanionFunction(func::kNoiseBlanker, on ? 1 : 0);
+            if (on) { setCompanionLevel(level::kNbLevel, percentToLevelRaw(level)); }
+        }
+        return;
+    }
     if (hasDualReceivers() && (receiver < 0 || receiver > 1)) { return; }
 
     Q_UNUSED(fill);
@@ -6563,6 +6693,10 @@ void IcomCivBackend::setSliceNoiseBlanker(int receiver, AetherSDR::NoiseBlankerK
 
 void IcomCivBackend::setSliceAutoNotch(int receiver, bool on)
 {
+    if (hasCompanionSub() && receiver != 0) {
+        if (m_companion.open && receiver == 1) { setCompanionFunction(func::kAutoNotch, on ? 1 : 0); }
+        return;
+    }
     if (hasDualReceivers() && (receiver < 0 || receiver > 1)) { return; }
 
     const auto cmd = cmdSetFunction(m_session ? m_session->civAddress() : 0xA4,
@@ -6573,6 +6707,13 @@ void IcomCivBackend::setSliceAutoNotch(int receiver, bool on)
 
 void IcomCivBackend::setSliceManualNotch(int receiver, bool on, int position)
 {
+    if (hasCompanionSub() && receiver != 0) {
+        if (m_companion.open && receiver == 1) {
+            setCompanionFunction(func::kManualNotch, on ? 1 : 0);
+            setCompanionLevel(level::kNotchPos, percentToLevelRaw(position));
+        }
+        return;
+    }
     if (hasDualReceivers() && (receiver < 0 || receiver > 1)) { return; }
 
     const std::uint8_t addr = m_session ? m_session->civAddress() : 0xA4;
@@ -6591,6 +6732,7 @@ void IcomCivBackend::setSliceManualNotch(int receiver, bool on, int position)
 
 void IcomCivBackend::setSliceAudioGain(int receiver, int gainPercent)
 {
+    if (hasCompanionSub() && receiver != 0) { return; }
     if (hasDualReceivers() && (receiver < 0 || receiver > 1)) { return; }
     const int clamped = std::clamp(gainPercent, 0, 100);
     const std::uint8_t addr = m_session ? m_session->civAddress() : 0xA4;
@@ -6660,6 +6802,14 @@ bool IcomCivBackend::queueTunerReadIfSupported(
 
 void IcomCivBackend::setSliceSquelch(int receiver, bool on, int level)
 {
+    if (hasCompanionSub() && receiver != 0) {
+        if (m_companion.open && receiver == 1) {
+            const int raw = on ? percentToLevelRaw(level) : 0;
+            m_receivers[1].squelchOnAtZero = on && raw == 0;
+            setCompanionLevel(level::kSquelch, raw);
+        }
+        return;
+    }
     if (hasDualReceivers() && (receiver < 0 || receiver > 1)) { return; }
 
     if (!m_session || !m_connected)
@@ -6678,6 +6828,7 @@ void IcomCivBackend::setSliceSquelch(int receiver, bool on, int level)
 
 void IcomCivBackend::setSliceFmToneMode(int receiver, const QString& mode)
 {
+    if (hasCompanionSub() && receiver != 0) { return; }
     if (hasDualReceivers() && (receiver < 0 || receiver > 1)) { return; }
 
     const FmRepeaterProfile* fm = basicFmProfileFor(m_model);
@@ -6737,6 +6888,7 @@ void IcomCivBackend::setSliceFmToneMode(int receiver, const QString& mode)
 
 void IcomCivBackend::setSliceFmToneRxValue(int receiver, double hz)
 {
+    if (hasCompanionSub() && receiver != 0) { return; }
     if (hasDualReceivers() && (receiver < 0 || receiver > 1)) { return; }
 
     if (!ctcssRxProfileFor(m_model) || !isCanonicalCtcssTone(hz)) {
@@ -6752,6 +6904,7 @@ void IcomCivBackend::setSliceFmToneRxValue(int receiver, double hz)
 void IcomCivBackend::setSliceFmDtcs(int receiver, int code, bool txReverse,
                                     bool rxReverse)
 {
+    if (hasCompanionSub() && receiver != 0) { return; }
     if (refuseDeferredSubControl(receiver)) { return; }
 
     const FmRepeaterProfile* fm = extendedFmReadbackProfileFor(m_model);
@@ -6766,6 +6919,7 @@ void IcomCivBackend::setSliceFmDtcs(int receiver, int code, bool txReverse,
 
 void IcomCivBackend::setSliceFmToneValue(int receiver, double hz)
 {
+    if (hasCompanionSub() && receiver != 0) { return; }
     if (hasDualReceivers() && (receiver < 0 || receiver > 1)) { return; }
 
     const FmRepeaterProfile* fm = basicFmProfileFor(m_model);
@@ -6786,6 +6940,7 @@ void IcomCivBackend::setSliceFmToneValue(int receiver, double hz)
 
 void IcomCivBackend::setSliceRepeaterOffsetDir(int receiver, const QString& direction)
 {
+    if (hasCompanionSub() && receiver != 0) { return; }
     if (refuseDeferredSubControl(receiver)) { return; }
 
     const FmRepeaterProfile* fm = basicFmProfileFor(m_model);
@@ -6809,6 +6964,7 @@ void IcomCivBackend::setSliceRepeaterOffsetDir(int receiver, const QString& dire
 
 void IcomCivBackend::setSliceFmRepeaterOffset(int receiver, double hz)
 {
+    if (hasCompanionSub() && receiver != 0) { return; }
     if (refuseDeferredSubControl(receiver)) { return; }
 
     const FmRepeaterProfile* fm = basicFmProfileFor(m_model);
@@ -6906,6 +7062,22 @@ bool IcomCivBackend::applyMemoryRecallDetails(const MemoryRecallDetails& details
     } else if (details.direction != QLatin1String("simplex")) {
         qCWarning(lcIcomCiv) << "refusing invalid native memory direction" << details.direction;
         return false;
+    }
+    if (hasCompanionSub() && details.sliceId != 0) {
+        // The same registers, written while SUB is the selected band.
+        bool data = false;
+        const auto mode = details.mode.isEmpty() && m_receivers[1].modeKnown
+            ? std::optional{m_receivers[1].mode} : modeFromNeutral(details.mode.toStdString(), data);
+        if (!m_companion.open || details.sliceId != 1 || !mode) { return false; }
+        auto frames = buildExtendedMemoryRecallFrames(
+            addr, *mode, details.dataMode, details.filterPreset, wireDirection,
+            static_cast<int>(std::lround(details.offsetHz / 100.0) * 100.0),
+            access->second, details.txToneHz, details.rxToneHz, details.dtcsCode,
+            details.dtcsTxReverse, details.dtcsRxReverse, /*includeMode=*/false);
+        if (!frames) { return false; }
+        setCompanionMode(*mode, details.dataMode != 0, details.filterPreset);
+        submitCompanion("recall", std::move(*frames));
+        return true;
     }
     const CivMode targetMode = m_pendingMode.value_or(m_mode);
     const bool includeMode = m_pendingMode.has_value()
@@ -8910,6 +9082,7 @@ void IcomCivBackend::onMeterTick()
         }
     }
 
+    turnCompanionScope(now);
     if (hasSelectedBandDualwatch()) {
         pumpCiv(now);
         return;

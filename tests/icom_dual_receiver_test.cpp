@@ -1260,8 +1260,8 @@ int main(int argc, char** argv)
         IcomCivBackendTestAccess::requestMedia(session, packets, row.address, row.channels, row.model);
         check(packets.size() == 1 && packets.front().size() > 0x73
                   && packets.front()[0x71] == (row.tx ? 1 : 0)
-                  && packets.front()[0x72] == 4 && packets.front()[0x73] == (row.tx ? 4 : 0),
-              "the RS-BA1 request negotiates mono and sets TX permission from the chosen model");
+                  && packets.front()[0x72] == (row.model == 0xA2 ? 16 : 4) && packets.front()[0x73] == (row.tx ? 4 : 0),
+              "the RS-BA1 request sets channels and TX permission from the chosen model");
     }
     for (const auto [hint,overrideChannels,expected] :
          {std::array<int,3>{0x98,0,16}, {0xb2,0,16}, {0x8e,0,16}, {0xa4,0,4}, {0x50,2,16}, {0x98,1,4}}) {

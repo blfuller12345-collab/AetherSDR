@@ -1106,6 +1106,12 @@ target_include_directories(icom_dual_receiver_test PRIVATE src tests)
 target_link_libraries(icom_dual_receiver_test PRIVATE aethercore Qt6::Core)
 add_test(NAME icom_dual_receiver_test COMMAND icom_dual_receiver_test)
 
+# IC-9700 second receiver against a selected-band CI-V radio.
+add_executable(icom_companion_sub_test tests/icom_companion_sub_test.cpp)
+target_include_directories(icom_companion_sub_test PRIVATE src tests)
+target_link_libraries(icom_companion_sub_test PRIVATE aethercore Qt6::Core)
+add_test(NAME icom_companion_sub_test COMMAND icom_companion_sub_test)
+
 # #5347: injected Icom model profiles, no session/transport/device.
 add_executable(icom_panadapter_capacity_test tests/icom_panadapter_capacity_test.cpp)
 target_include_directories(icom_panadapter_capacity_test PRIVATE src tests)
@@ -14393,6 +14399,7 @@ set(AETHER_SETTINGS_CONSUMERS
     two_tone_tune_gate_test
     tx_output_metering_test
     icom_dual_receiver_test
+    icom_companion_sub_test
     update_controller_test
     update_installer_test
     update_stager_test

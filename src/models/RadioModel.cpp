@@ -10222,6 +10222,22 @@ void RadioModel::publishLocalMemories()
         << "RadioModel: published" << stored.size() << "memories from the local bank";
 }
 
+SliceModel* RadioModel::sliceHoldingBand(double mhz) const
+{
+    if (!m_backend || !m_backend->receiversHoldSeparateBands()) { return nullptr; }
+    const QVector<DeclaredBandRange> bands = backendCapabilities().declaredBandRanges;
+    for (const DeclaredBandRange& band : bands) {
+        const auto holds = [&band](double value) {
+            return value * 1.0e6 >= band.lowHz && value * 1.0e6 <= band.highHz;
+        };
+        if (!holds(mhz)) { continue; }
+        for (SliceModel* s : m_slices) {
+            if (s && holds(s->frequency())) { return s; }
+        }
+    }
+    return nullptr;
+}
+
 bool RadioModel::recallCachedMemory(int index)
 {
     const auto it = m_memories.constFind(index);
@@ -10248,6 +10264,7 @@ bool RadioModel::recallCachedMemory(int index)
     }
 
     const MemoryEntry& memory = it.value();
+    if (SliceModel* holder = sliceHoldingBand(memory.freq)) { target = holder; }
     if (!memory.recallable) {
         qCWarning(lcProtocol) << "RadioModel: memory slot is display-only" << index;
         return false;

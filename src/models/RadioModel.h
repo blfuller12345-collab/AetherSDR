@@ -767,6 +767,9 @@ public:
     // does on a Flex; with no radio to do it, the model drives SliceModel's
     // operator-issue setters so the change routes through the backend seam.
     bool recallCachedMemory(int index);
+    // The receiver already on mhz's band, on a radio that refuses to put two
+    // receivers on one band. Null on every other radio, and when none is.
+    SliceModel* sliceHoldingBand(double mhz) const;
     void createAudioStream();
     // An operator CLICK on the PC Audio button. On an Icom this asks the radio
     // to switch its voice-mode modulation input, which Principle II permits

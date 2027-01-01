@@ -82,6 +82,9 @@ std::int64_t IcomCivScheduler::nextDispatchDelayMs(std::int64_t nowMs) const noe
     for (const Queued& queued : m_queue) {
         const bool emergency = queued.request.priority == Priority::Emergency;
         const bool candidateWrite = isWriteRequest(queued.request);
+        if (m_transmitWritesOnly && !isTransmitWrite(queued.request)) {
+            continue;
+        }
         if (!candidateWrite && queued.request.priority >= Priority::Control
             && m_txActive && !queued.request.allowDuringTx) {
             continue;
@@ -159,6 +162,19 @@ bool IcomCivScheduler::isWriteRequest(const Request& request) noexcept
     return request.isWrite || !request.expectsReply || request.acceptsGenericReply
         || request.supersedes || request.txCommand.has_value()
         || request.priority == Priority::Emergency;
+}
+
+bool IcomCivScheduler::isTransmitWrite(const Request& request) noexcept
+{
+    return request.priority == Priority::Emergency || request.txCommand.has_value()
+        || (request.isWrite && request.key == "ptt");
+}
+
+bool IcomCivScheduler::hasTransmitWriteQueued() const noexcept
+{
+    return std::ranges::any_of(m_queue, [](const Queued& queued) {
+        return isTransmitWrite(queued.request);
+    });
 }
 
 bool IcomCivScheduler::isPausedBackgroundRead(const Request& request,
@@ -463,7 +479,8 @@ std::optional<IcomCivScheduler::Dispatch> IcomCivScheduler::takeNext(std::int64_
 
     auto best = m_queue.end();
     for (auto it = m_queue.begin(); it != m_queue.end(); ++it) {
-        if (it->request.notBeforeMs > nowMs || isPausedBackgroundRead(it->request, nowMs)) {
+        if (it->request.notBeforeMs > nowMs || isPausedBackgroundRead(it->request, nowMs)
+            || (m_transmitWritesOnly && !isTransmitWrite(it->request))) {
             continue;
         }
         const bool emergency = it->request.priority == Priority::Emergency;

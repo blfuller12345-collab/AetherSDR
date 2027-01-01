@@ -719,6 +719,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .preampLabels = kIc9700PreampLabels,
         .modes = kIc9700Modes,
         .receiveOnlyModes = kIc9700ReceiveOnlyModes,
+        .companionSub = true,
     };
     static constexpr std::array<std::string_view, 8> kMk2SquelchModes{
         "USB", "LSB", "CW", "CWU", "CWL", "AM", "DIGU", "DIGL"};
@@ -860,7 +861,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
 int preferredRxChannelsForModelHint(std::uint8_t modelId) noexcept
 {
     const auto* model = modelForId(modelId);
-    return model && profileFor(*model).dualReceiver ? 2 : 1;
+    return model && (profileFor(*model).dualReceiver || profileFor(*model).companionSub) ? 2 : 1;
 }
 
 std::string_view featureName(IcomFeature feature) noexcept

@@ -4263,6 +4263,12 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
             statusBar()->showMessage(tr("No active slice to tune"), 4000);
             return;
         }
+        if (SliceModel* holder = m_radioModel.sliceHoldingBand(freqMhz); holder && holder != s) {
+            // The other receiver is already on this band, and the radio refuses
+            // to put both there. Going to the band means selecting it.
+            setActiveSlice(holder->sliceId());
+            return;
+        }
         clearSwrSweepForBandChange(s->sliceId(), panId, bandName);
         m_bandSettings.setCurrentBand(bandName);
         // MODE FIRST, then frequency. The backend adopts a mode-appropriate
