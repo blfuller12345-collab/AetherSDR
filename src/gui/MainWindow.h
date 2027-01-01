@@ -631,6 +631,22 @@ private:
     void loadRadioSetupProfile();
     void finishRadioSetupRestore();
     void rememberRadioSetup(bool closing);
+    // IC-9700 DUAL button: one band or both, each on its own canvas.
+    void wireDualBands();
+    void syncDualBands();
+    void setDualBands(bool on);
+    bool openSecondBand();
+    // The canvases offered on the radio in use; all of them with none.
+    QList<QPair<QString, QString>> workspacesForThisRadio() const;
+    void closeSecondBand();
+    void chooseBandWorkspace(bool dual, const QString& workspace);
+    void showDualBandMenu(const QPoint& globalPos);
+    QLabel* m_dualBandLabel{nullptr};
+    QString m_dualBandWorkspaceSeen;
+    bool m_dualBandShown{false};
+    bool m_dualBandSwitching{false};
+    bool m_dualBandRestorePending{false};
+    quint64 m_dualBandToken{0};
     // A radio that is still starting up is tried again instead of failed.
     qint64 m_radioSwitchStartedMs{0};
     quint64 m_radioSwitchAttempt{0};

@@ -1101,6 +1101,11 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* event)
             && static_cast<QMouseEvent*>(event)->button() != Qt::LeftButton) {
             return true;
         }
+        if (obj == m_dualBandLabel
+            && static_cast<QMouseEvent*>(event)->button() != Qt::LeftButton) {
+            showDualBandMenu(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
+            return true;
+        }
         activateStatusIndicator(obj);
         return true;
     }
@@ -1120,7 +1125,7 @@ bool MainWindow::isStatusIndicator(const QObject* obj) const
     return obj == m_cwxIndicator || obj == m_tnfIndicator
         || obj == m_fdxIndicator || obj == m_bandStackIndicator || obj == m_tgxlContainer
         || obj == m_pgxlContainer || obj == m_kpa500Container || obj == m_txIndicator
-        || obj == m_addPanLabel || obj == m_dvkIndicator || obj == m_radioVersionLabel;
+        || obj == m_addPanLabel || obj == m_dualBandLabel || obj == m_dvkIndicator || obj == m_radioVersionLabel;
 }
 
 void MainWindow::activateStatusIndicator(QObject* obj)
@@ -1206,6 +1211,10 @@ void MainWindow::activateStatusIndicator(QObject* obj)
     }
     if (obj == m_txIndicator) {
         cancelTransmitFromIndicator();
+        return;
+    }
+    if (obj == m_dualBandLabel) {
+        setDualBands(!m_radioModel.dualBandsOpen());
         return;
     }
     if (obj == m_addPanLabel) {

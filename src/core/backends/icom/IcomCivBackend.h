@@ -69,6 +69,9 @@ public:
     bool removePanadapter(const QString& panId) override;
     bool removeSlice(int sliceId) override;
     bool receiversHoldSeparateBands() const override;
+    bool hasDualBandSwitch() const override { return hasCompanionSub(); }
+    void setSteadyRadioDisplay(bool steady) override;
+    void setDimRadioScreen(bool dim) override;
     void setSliceFrequency(int sliceId, double hz) override;
     void requestSliceTune(int sliceId, const SliceTuneRequest& request) override;
     void setSliceMode(int sliceId, const QString& mode) override;
@@ -315,8 +318,12 @@ private:
         qint64 nextWatchMs = 0;
         std::size_t pollTurn = 0;
         std::uint8_t scopeBand = 0;
+        bool scopeBandSent = false;
         qint64 nextScopeTurnMs = 0;
         bool windowFlushScheduled = false;
+        int windowRetries = 0;
+        qint64 heardUntilMs = 0;
+        bool quietShown = false;
         int epoch = 0;
         double gain = 1.0;
     };
@@ -351,8 +358,30 @@ private:
     ReceiveDispatch requestCompanionAudio(int receiver, const SliceAudioRequest& request);
     void publishCompanionScopeMode();
     void turnCompanionScope(qint64 now);
+    // Each band's sweeps arrive in a burst once per scope turn. Shown as they
+    // come they stutter, so they are spread over the whole turn instead.
+    struct SweepPlayout {
+        std::deque<QByteArray> frames;
+        std::int64_t startHz = 0;
+        std::int64_t endHz = 0;
+        int burst = 0;
+        int lastBurst = 0;
+        qint64 nextMs = 0;
+    };
+    std::array<SweepPlayout, 2> m_sweepPlayout;
+    bool m_companionSteady = false;
+    // The radio's screen flips with its scope, so it is dimmed while both bands
+    // are shown. The brightness it had goes back afterwards.
+    bool m_companionDimScreen = false;
+    std::optional<int> m_radioScreenLevel;
+    void syncRadioScreen();
+    void handleRadioScreenLevel(int raw);
+    void publishSweep(int receiver, const QByteArray& bins, std::int64_t startHz = 0,
+                      std::int64_t endHz = 0);
+    void playCompanionSweeps(qint64 now);
     bool handleCompanionSweep(const ScopeFrame& sweep);
     void requestCompanionWindow(double centreHz, double widthHz);
+    void writeCompanionWindow(bool selectMode);
     void followCompanionVfo(std::uint64_t previousHz, bool commanded);
     void setCompanionScopeMode(int index);
     void setCompanionPanCenter(double hz, PanCenterIntent intent);

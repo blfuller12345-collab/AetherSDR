@@ -46,6 +46,30 @@ int main()
     check(memory.profileLoad(flex, true, true, false) == Load::Named,
           "without the last-session option its profile is used");
 
+    check(memory.setBandWorkspace(icom, true, "both") && memory.setBandWorkspace(icom, false, "fm")
+              && !memory.setBandWorkspace(icom, true, "both"), "one-band and two-band canvases are kept");
+    check(memory.setup(icom).dualWorkspace == "both" && memory.setup(flex).dualWorkspace.isEmpty(),
+          "for that radio only");
+
+    {
+        RadioSetupMemory named;
+        const QList<QPair<QString, QString>> canvases{{"1", "2m SSB Dual"}, {"2", "Icom"}, {"3", "Icom Dual"}, {"4", "Flex"}};
+        check(named.adoptBandWorkspaces(icom, canvases), "canvases are picked up by name");
+        check(named.setup(icom).dualWorkspace == "3" && named.setup(icom).singleWorkspace == "2", "Icom Dual and Icom");
+        check(!named.adoptBandWorkspaces(icom, canvases), "once");
+        named.setBandWorkspace(icom, true, {});
+        check(!named.adoptBandWorkspaces(icom, canvases) && named.setup(icom).dualWorkspace.isEmpty(),
+              "and never over the operator's own choice");
+        check(!named.adoptBandWorkspaces(flex, {{"1", "Dual"}, {"2", "Flex"}}), "no pair, no guess");
+    }
+
+    check(memory.setWorkspaceHidden(flex, "fm", true) && !memory.setWorkspaceHidden(flex, "fm", true)
+              && memory.setup(flex).hiddenWorkspaces == QStringList{"fm"}
+              && memory.setup(icom).hiddenWorkspaces.isEmpty(), "a canvas is hidden on one radio only");
+    memory.setWorkspaceHidden(flex, "ssb", true);
+    check(memory.setWorkspaceHidden(flex, "ssb", false)
+              && memory.setup(flex).hiddenWorkspaces == QStringList{"fm"}, "and shown again");
+
     RadioSetupMemory copy;
     copy.fromJson(memory.toJson());
     check(copy.setup(flex) == memory.setup(flex) && copy.setup(icom) == memory.setup(icom),

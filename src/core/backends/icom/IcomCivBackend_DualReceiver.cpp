@@ -748,6 +748,7 @@ void IcomCivBackend::setActiveSlice(int receiver)
         || !m_receivers[receiver].visible) { return; }
     const bool changed = m_dualFocus != receiver;
     m_dualFocus = receiver;
+    if (changed && m_companionSteady) { m_companion.nextScopeTurnMs = m_companion.nextPollMs = 0; }
     if (changed) { publishCapabilities(); }
     for (int index = 0; index < 2; ++index) {
         if (!m_receivers[index].visible) { continue; }

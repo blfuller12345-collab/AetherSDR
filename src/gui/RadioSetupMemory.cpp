@@ -1,6 +1,8 @@
 #include "RadioSetupMemory.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QVariant>
 #include <QJsonObject>
 
 namespace AetherSDR {
@@ -30,6 +32,47 @@ bool RadioSetupMemory::setProfile(const QString& key, const QString& profile)
     return true;
 }
 
+bool RadioSetupMemory::adoptBandWorkspaces(const QString& key,
+                                           const QList<QPair<QString, QString>>& idsAndNames)
+{
+    if (key.isEmpty() || m_setups.value(key).bandWorkspacesChosen) { return false; }
+    const auto words = [](const QString& name) {
+        return name.simplified().toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    };
+    for (const auto& [dualId, dualName] : idsAndNames) {
+        QStringList rest = words(dualName);
+        if (rest.removeAll(QStringLiteral("dual")) == 0 || rest.isEmpty()) { continue; }
+        for (const auto& [id, name] : idsAndNames) {
+            if (words(name) != rest) { continue; }
+            m_setups[key].dualWorkspace = dualId;
+            m_setups[key].singleWorkspace = id;
+            m_setups[key].bandWorkspacesChosen = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool RadioSetupMemory::setWorkspaceHidden(const QString& key, const QString& workspace, bool hidden)
+{
+    if (key.isEmpty() || workspace.isEmpty()
+        || m_setups.value(key).hiddenWorkspaces.contains(workspace) == hidden) { return false; }
+    QStringList& list = m_setups[key].hiddenWorkspaces;
+    if (hidden) { list.append(workspace); } else { list.removeAll(workspace); }
+    return true;
+}
+
+bool RadioSetupMemory::setBandWorkspace(const QString& key, bool dual, const QString& workspace)
+{
+    if (key.isEmpty()) { return false; }
+    Setup changed = m_setups.value(key);
+    (dual ? changed.dualWorkspace : changed.singleWorkspace) = workspace;
+    changed.bandWorkspacesChosen = true;
+    if (changed == m_setups.value(key)) { return false; }
+    m_setups[key] = changed;
+    return true;
+}
+
 void RadioSetupMemory::setClosedHere(const QString& key, bool closed)
 {
     if (!key.isEmpty() && (closed || m_setups.contains(key))) {
@@ -55,7 +98,11 @@ QString RadioSetupMemory::toJson() const
     QJsonObject radios;
     for (auto it = m_setups.cbegin(); it != m_setups.cend(); ++it) {
         radios[it.key()] = QJsonObject{{"workspace", it->workspace}, {"profile", it->profile},
-                                       {"closedHere", it->closedHere}};
+                                       {"closedHere", it->closedHere},
+                                       {"singleWorkspace", it->singleWorkspace},
+                                       {"dualWorkspace", it->dualWorkspace},
+                                       {"bandWorkspacesChosen", it->bandWorkspacesChosen},
+                                       {"hiddenWorkspaces", QJsonArray::fromStringList(it->hiddenWorkspaces)}};
     }
     return QString::fromUtf8(QJsonDocument(QJsonObject{{"version", 1}, {"radios", radios}})
                                  .toJson(QJsonDocument::Compact));
@@ -69,7 +116,11 @@ void RadioSetupMemory::fromJson(const QString& json)
         const QJsonObject radio = it.value().toObject();
         m_setups.insert(it.key(), {radio.value("workspace").toString(),
                                    radio.value("profile").toString(),
-                                   radio.value("closedHere").toBool()});
+                                   radio.value("closedHere").toBool(),
+                                   radio.value("singleWorkspace").toString(),
+                                   radio.value("dualWorkspace").toString(),
+                                   radio.value("bandWorkspacesChosen").toBool(),
+                                   radio.value("hiddenWorkspaces").toVariant().toStringList()});
     }
 }
 
