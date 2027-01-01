@@ -105,6 +105,8 @@ struct FakeRadio : QObject {
     // screen keeps showing the old one until asked while SUB is up.
     std::uint64_t subLow = 446'002'000, subHigh = 446'999'000;
     bool edgesNeedScreen = false;
+    bool mainEdges = false;         // MAIN's sweeps obey its edge writes too
+    std::uint64_t mainLow = 0, mainHigh = 0;
     int subMode = 3;
     int delayMs = 2;
     double loss = 0.0;
@@ -189,6 +191,10 @@ struct FakeRadio : QObject {
                 subLow = *decodeFreq(std::span(b).subspan(4, 5));
                 subHigh = *decodeFreq(std::span(b).subspan(9, 5));
             }
+            if (mainEdges && b.size() == 14 && b[1] == 0x1e && b[2] == 1) {
+                mainLow = *decodeFreq(std::span(b).subspan(4, 5));
+                mainHigh = *decodeFreq(std::span(b).subspan(9, 5));
+            }
             if (b.size() == 4 && b[1] == 0x14 && b[2] == 1) { subMode = b[3]; }
             ok(); return;
         default: if (b.size() <= 2) { ng(); } else { ok(); } return;
@@ -221,7 +227,8 @@ struct FakeRadio : QObject {
     {
         const std::uint64_t c = band[receiver].hz;
         Bytes b{0x27, 0, static_cast<std::uint8_t>(receiver), 1, 1, static_cast<std::uint8_t>(receiver ? subMode : 3)};
-        for (auto hz : {receiver ? subLow : c - 250'000, receiver ? subHigh : c + 250'000}) { for (auto v : encodeFreq(hz)) b.push_back(v); }
+        for (auto hz : {receiver ? subLow : mainLow ? mainLow : c - 250'000,
+                        receiver ? subHigh : mainHigh ? mainHigh : c + 250'000}) { for (auto v : encodeFreq(hz)) b.push_back(v); }
         b.push_back(0);
         for (int i = 0; i < 475; ++i) { b.push_back(static_cast<std::uint8_t>(20 + receiver)); }
         deliver(b);
@@ -430,6 +437,55 @@ void testSmoothAndSteady()
     r.backend.setSliceFrequency(1, 446'075'000);
     r.radio.run(300);
     check(r.radio.band[1].hz == 446'075'000, "steady: SUB still tunes at once");
+}
+
+// The 3D corners: each band's window on the radio is 1/0.60 of its view, and the
+// pictures must come as evenly as without it.
+void testOverscan()
+{
+    Rig r;
+    r.radio.mainEdges = true;
+    r.open();
+    const auto play = [&](int sweeps) {
+        for (int i = 0; i < sweeps; ++i) { r.radio.run(33); r.radio.sweep(r.radio.scopeBand); }
+    };
+    play(60);
+    std::map<QString, double> width;
+    std::map<int, SpectrumCoverage> coverage;
+    std::map<int, std::vector<qint64>> at;
+    QElapsedTimer t; t.start();
+    QObject::connect(&r.backend, &IRadioBackend::panCenterBandwidthChanged,
+                     [&](const QString& id, double, double w) { width[id] = w; });
+    QObject::connect(&r.backend, &IRadioBackend::spectrumFrameReady,
+                     [&](int id, const QByteArray&, const SpectrumCoverage& c) {
+                         coverage[id] = c;
+                         at[id].push_back(t.elapsed());
+                     });
+    for (const auto& id : {QStringLiteral("0"), QStringLiteral("1")}) {
+        r.backend.setPanOverscan(id, true);
+        r.backend.setPanBandwidth(id, 300'000.0);
+    }
+    play(120);
+    at.clear();
+    play(160);
+    for (int id : {0, 1}) {
+        const QString pan = QString::number(id);
+        qint64 worst = 0;
+        for (std::size_t i = 1; i < at[id].size(); ++i) { worst = std::max(worst, at[id][i] - at[id][i - 1]); }
+        const SpectrumCoverage& c = coverage[id];
+        std::printf("     band %d: view %.3f MHz, radio %.3f-%.3f, worst gap %lld ms\n", id,
+                    width[pan], c.lowMhz, c.highMhz, (long long)worst);
+        check(std::abs(width[pan] - 0.3) < 0.0011, "the view is the one asked for");
+        check(c.valid() && c.unsmoothed && std::abs(c.highMhz - c.lowMhz - 0.5) < 0.0021,
+              "and the radio's wider sweep comes with it");
+        check(at[id].size() > 40 && worst <= 160, "pictures with the wider sweep still come evenly");
+    }
+    check(std::abs(r.centre[QStringLiteral("1")] - 446.0) < 0.002, "SUB stays centered");
+
+    r.backend.setPanOverscan(QStringLiteral("1"), false);
+    play(120);
+    check(std::abs(width[QStringLiteral("1")] - 0.3) < 0.0011 && coverage[1].empty()
+              && r.radio.subHigh - r.radio.subLow <= 301'000, "turned off, the radio's window is the view again");
 }
 
 void testScreen()
@@ -688,6 +744,7 @@ int main(int argc, char** argv)
     testCentering(false);
     testCentering(true);
     testSmoothAndSteady();
+    testOverscan();
     testScreen();
     testCalm();
     testTransmit();

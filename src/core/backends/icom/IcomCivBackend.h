@@ -322,6 +322,9 @@ private:
         bool scopeBandSent = false;
         qint64 nextScopeTurnMs = 0;
         bool windowFlushScheduled = false;
+        // SUB's overscan, as MAIN's below: ReceiverState holds the view.
+        bool overscan = false;
+        std::optional<std::pair<ScopeEdgeWindow, ScopeEdgeWindow>> radioAndView;
         int windowRetries = 0;
         qint64 heardUntilMs = 0;
         bool quietShown = false;
@@ -362,7 +365,7 @@ private:
     // Each band's sweeps arrive in a burst once per scope turn. Shown as they
     // come they stutter, so they are spread over the whole turn instead.
     struct SweepPlayout {
-        std::deque<QByteArray> frames;
+        std::deque<std::pair<QByteArray, SpectrumCoverage>> frames;
         std::int64_t startHz = 0;
         std::int64_t endHz = 0;
         int burst = 0;
@@ -377,12 +380,15 @@ private:
     std::optional<int> m_radioScreenLevel;
     void syncRadioScreen();
     void handleRadioScreenLevel(int raw);
+    // startHz and endHz are the view; coverage, if any, is the wider sweep.
     void publishSweep(int receiver, const QByteArray& bins, std::int64_t startHz = 0,
-                      std::int64_t endHz = 0);
+                      std::int64_t endHz = 0, const SpectrumCoverage& coverage = {});
     void playCompanionSweeps(qint64 now);
     bool handleCompanionSweep(const ScopeFrame& sweep);
     void requestCompanionWindow(double centreHz, double widthHz);
     void writeCompanionWindow(bool selectMode);
+    void setCompanionOverscan(bool wanted);
+    [[nodiscard]] ScopeEdgeWindow companionViewForSweep(const ScopeFrame& sweep);
     void followCompanionVfo(std::uint64_t previousHz, bool commanded);
     void setCompanionScopeMode(int index);
     void setCompanionPanCenter(double hz, PanCenterIntent intent);
@@ -852,6 +858,7 @@ private:
         ScopeEdgeWindow view;
     };
     [[nodiscard]] ScopeEdgeWindow scopeRadioWindow(int rangeNumber, const ScopeEdgeWindow& view) const;
+    [[nodiscard]] ScopeEdgeWindow widenedScopeWindow(int rangeNumber, const ScopeEdgeWindow& view) const;
     [[nodiscard]] ScopeEdgeWindow scopeViewForSweep(const ScopeFrame& sweep);
     void noteScopeOverscan(int rangeNumber, const ScopeEdgeWindow& view);
     void loadScopeOverscan();

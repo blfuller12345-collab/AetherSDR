@@ -900,7 +900,7 @@ void IcomCivBackend::handleRadioScreenLevel(int raw)
 }
 
 void IcomCivBackend::publishSweep(int receiver, const QByteArray& bins, std::int64_t startHz,
-                                  std::int64_t endHz)
+                                  std::int64_t endHz, const SpectrumCoverage& coverage)
 {
     SweepPlayout& play = m_sweepPlayout[receiver];
     const bool spread = m_companion.open && !m_companionSteady && !m_keyed && endHz > startHz
@@ -911,11 +911,11 @@ void IcomCivBackend::publishSweep(int receiver, const QByteArray& bins, std::int
         // The view just moved (or is moving): older pictures would be in the wrong place.
         play.frames.clear();
         play.burst = 0;
-        emit spectrumFrameReady(receiver, bins);
+        emit spectrumFrameReady(receiver, bins, coverage);
         return;
     }
     ++play.burst;
-    play.frames.push_back(bins);
+    play.frames.emplace_back(bins, coverage);
     playCompanionSweeps(nowMs());
 }
 
@@ -929,9 +929,9 @@ void IcomCivBackend::playCompanionSweeps(qint64 now)
         while (static_cast<int>(play.frames.size()) > count + 3) { play.frames.pop_front(); }
         const int behind = static_cast<int>(play.frames.size()) > count ? 2 : 1;
         play.nextMs = now + 2 * kScopeTurnMs / count / behind;
-        const QByteArray bins = std::move(play.frames.front());
+        const auto [bins, coverage] = std::move(play.frames.front());
         play.frames.pop_front();
-        emit spectrumFrameReady(receiver, bins);
+        emit spectrumFrameReady(receiver, bins, coverage);
     }
 }
 
@@ -962,8 +962,10 @@ bool IcomCivBackend::handleCompanionSweep(const ScopeFrame& sweep)
     const std::vector<float> bins = toDbm(sweep, m_scope.geometry(), m_scopeCal);
     if (sub.windowTarget) {
         const ScopeEdgeWindow t = *sub.windowTarget;
-        const bool arrived = std::llabs(sweep.startHz - static_cast<std::int64_t>(t.lowerHz)) <= 200
-            && std::llabs(sweep.endHz - static_cast<std::int64_t>(t.upperHz)) <= 200;
+        const ScopeEdgeWindow onRadio =
+            m_companion.overscan ? widenedScopeWindow(sub.windowRange, t) : t;
+        const bool arrived = std::llabs(sweep.startHz - static_cast<std::int64_t>(onRadio.lowerHz)) <= 200
+            && std::llabs(sweep.endHz - static_cast<std::int64_t>(onRadio.upperHz)) <= 200;
         if (!arrived && now < sub.windowHoldUntilMs) {
             publishSweep(kSub, asBytes(remapToWindow(bins, sweep.startHz, sweep.endHz,
                 static_cast<std::int64_t>(t.lowerHz), static_cast<std::int64_t>(t.upperHz),
@@ -979,14 +981,67 @@ bool IcomCivBackend::handleCompanionSweep(const ScopeFrame& sweep)
             return true;
         }
         m_companion.windowRetries = 0;
+        m_companion.radioAndView.reset();
+        if (arrived) { m_companion.radioAndView = std::pair{onRadio, t}; }
         sub.windowTarget.reset();
     }
-    sub.centerHz = sweep.centreHz();
-    sub.spanHz = sweep.bandwidthHz() / 2;
+    const ScopeEdgeWindow view = companionViewForSweep(sweep);
+    const auto viewStartHz = static_cast<std::int64_t>(view.lowerHz);
+    const auto viewEndHz = static_cast<std::int64_t>(view.upperHz);
+    sub.centerHz = (viewStartHz + viewEndHz) / 2;
+    sub.spanHz = (viewEndHz - viewStartHz) / 2;
     emit panCenterBandwidthChanged(QString::number(kSub), sub.centerHz / 1e6,
-                                   sweep.bandwidthHz() / 1e6);
+                                   static_cast<double>(viewEndHz - viewStartHz) / 1e6);
+    if (viewStartHz > sweep.startHz || viewEndHz < sweep.endHz) {
+        SpectrumCoverage wide{asBytes(bins), static_cast<double>(sweep.startHz) / 1e6,
+                              static_cast<double>(sweep.endHz) / 1e6};
+        wide.unsmoothed = true;
+        publishSweep(kSub, asBytes(zoomToWindow(bins, sweep.startHz, sweep.endHz, viewStartHz, viewEndHz)),
+                     viewStartHz, viewEndHz, wide);
+        return true;
+    }
     publishSweep(kSub, asBytes(bins), sweep.startHz, sweep.endHz);
     return true;
+}
+
+// The view behind a settled SUB sweep; see scopeViewForSweep for MAIN's.
+ScopeEdgeWindow IcomCivBackend::companionViewForSweep(const ScopeFrame& sweep)
+{
+    const ScopeEdgeWindow radio{static_cast<std::uint64_t>(std::max<std::int64_t>(0, sweep.startHz)),
+                                static_cast<std::uint64_t>(std::max<std::int64_t>(0, sweep.endHz))};
+    auto& known = m_companion.radioAndView;
+    if (!known || sweep.mode == ScopeMode::Centre || sweep.startHz < 0) {
+        known.reset();
+        return radio;
+    }
+    const auto [asked, view] = *known;
+    const std::int64_t moved = sweep.startHz - static_cast<std::int64_t>(asked.lowerHz);
+    const std::int64_t widthChange =
+        sweep.bandwidthHz() - static_cast<std::int64_t>(asked.upperHz - asked.lowerHz);
+    if (std::llabs(moved) <= 200 && std::llabs(widthChange) <= 200) { return view; }
+    if (sweep.mode != ScopeMode::ScrollF || std::llabs(widthChange) > 200) {
+        known.reset();
+        return radio;
+    }
+    // SCROLL-F paged by itself: the view goes along.
+    const auto shifted = [moved](std::uint64_t hz) {
+        return static_cast<std::uint64_t>(static_cast<std::int64_t>(hz) + moved);
+    };
+    known = std::pair{radio, ScopeEdgeWindow{shifted(view.lowerHz), shifted(view.upperHz)}};
+    return known->second;
+}
+
+void IcomCivBackend::setCompanionOverscan(bool wanted)
+{
+    if (m_companion.overscan == wanted) { return; }
+    m_companion.overscan = wanted;
+    const ReceiverState& sub = m_receivers[kSub];
+    if (sub.scopeMode == ScopeMode::Centre || (!sub.windowTarget && sub.spanHz <= 0)) { return; }
+    const ScopeEdgeWindow view = sub.windowTarget.value_or(ScopeEdgeWindow{
+        static_cast<std::uint64_t>(std::max<std::int64_t>(0, sub.centerHz - sub.spanHz)),
+        static_cast<std::uint64_t>(std::max<std::int64_t>(0, sub.centerHz + sub.spanHz))});
+    requestCompanionWindow((static_cast<double>(view.lowerHz) + view.upperHz) / 2.0,
+                           static_cast<double>(view.upperHz - view.lowerHz));
 }
 
 void IcomCivBackend::requestCompanionWindow(double centreHz, double widthHz)
@@ -1036,8 +1091,9 @@ void IcomCivBackend::writeCompanionWindow(bool selectMode)
     m_companion.windowRetries = selectMode ? m_companion.windowRetries : 0;
     qCInfo(lcIcomPan) << "SUB scope window" << sub.windowTarget->lowerHz << "-"
                       << sub.windowTarget->upperHz << "Hz, mode" << static_cast<int>(sub.scopeMode);
-    queueWrite(cmdScopeFixedEdge(address, sub.windowRange, kEdgeSlot, sub.windowTarget->lowerHz,
-                                 sub.windowTarget->upperHz),
+    const ScopeEdgeWindow radio = m_companion.overscan
+        ? widenedScopeWindow(sub.windowRange, *sub.windowTarget) : *sub.windowTarget;
+    queueWrite(cmdScopeFixedEdge(address, sub.windowRange, kEdgeSlot, radio.lowerHz, radio.upperHz),
                "sub.scope.edgewin", IcomCivScheduler::Priority::Operator);
     if (selectMode) {
         queueWrite(cmdScopeEdgeNumber(address, kEdgeSlot, kSub), "sub.scope.edge",

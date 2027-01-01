@@ -2842,6 +2842,10 @@ void IcomCivBackend::flushScopeEdgeWrite()
 
 void IcomCivBackend::setPanOverscan(const QString& id, bool wanted)
 {
+    if (hasCompanionSub() && id != panId()) {
+        if (m_companion.open && id == QLatin1String("1")) { setCompanionOverscan(wanted); }
+        return;
+    }
     if (id != panId() || m_scopeOverscanWanted == wanted) {
         return;
     }
@@ -2856,9 +2860,11 @@ void IcomCivBackend::setPanOverscan(const QString& id, bool wanted)
 
 ScopeEdgeWindow IcomCivBackend::scopeRadioWindow(int rangeNumber, const ScopeEdgeWindow& view) const
 {
-    if (!m_scopeOverscanWanted.value_or(false)) {
-        return view;
-    }
+    return m_scopeOverscanWanted.value_or(false) ? widenedScopeWindow(rangeNumber, view) : view;
+}
+
+ScopeEdgeWindow IcomCivBackend::widenedScopeWindow(int rangeNumber, const ScopeEdgeWindow& view) const
+{
     for (const ScopeEdgeRange& range : scopeEdgeRanges()) {
         if (range.number != rangeNumber) {
             continue;
@@ -3479,8 +3485,9 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             SpectrumCoverage wide{floatBytes(dbm), static_cast<double>(sweep->startHz) / 1e6,
                                   static_cast<double>(sweep->endHz) / 1e6};
             wide.unsmoothed = true;
-            emit spectrumFrameReady(0, floatBytes(zoomToWindow(dbm, sweep->startHz, sweep->endHz,
-                                                               viewStartHz, viewEndHz)), wide);
+            publishSweep(0, floatBytes(zoomToWindow(dbm, sweep->startHz, sweep->endHz,
+                                                    viewStartHz, viewEndHz)),
+                         viewStartHz, viewEndHz, wide);
             return;
         }
         emit panCenterBandwidthChanged(panId(),
