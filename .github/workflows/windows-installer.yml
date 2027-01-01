@@ -731,6 +731,7 @@ jobs:
           # work on a branch) reach the later Inno + MSIX steps instead of
           # exiting 1 at the very first artifact-creation step.
           $safeRefName = $env:REF_NAME -replace '[\\/:*?"<>|]', '_'
+          Copy-Item packaging\windows\start-auto-esc-test.bat 'deploy\Start Auto ESC test.bat'
           Compress-Archive -Path deploy\* -DestinationPath "AetherSDR-$safeRefName-Windows-x64-portable.zip"
 
       - name: Create installer (Inno Setup)
