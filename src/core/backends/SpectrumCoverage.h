@@ -19,6 +19,9 @@ struct SpectrumCoverage {
     QByteArray bins;
     double lowMhz = 0;
     double highMhz = 0;
+    // The samples are the radio's own unaveraged sweep (Icom scope). The 3D
+    // view then keeps its usual smoothing instead of treating them as final.
+    bool unsmoothed = false;
 
     bool empty() const { return bins.isEmpty() && lowMhz == 0 && highMhz == 0; }
     bool valid() const

@@ -7709,6 +7709,14 @@ void RadioModel::setPanScopeModeFor(const QString& panId, int index)
     m_backend->setPanScopeMode(backendPanIdFor(panId), index);
 }
 
+void RadioModel::setPanOverscanFor(const QString& panId, bool wanted)
+{
+    if (panId.isEmpty() || !m_backend) {
+        return;
+    }
+    m_backend->setPanOverscan(backendPanIdFor(panId), wanted);
+}
+
 // ── Display controls — FFT ─────────────────────────────────────────────────
 
 void RadioModel::setPanAverage(int frames)
@@ -7920,7 +7928,8 @@ void RadioModel::onBackendSpectrumFrame(int panId, const QByteArray& frame,
             emit panFeedWaterfallRowReady(wfId, coverage.empty() ? bins : coverageBins,
                                           coverage.empty() ? panCenterMhz - half : coverage.lowMhz,
                                           coverage.empty() ? panCenterMhz + half : coverage.highMhz,
-                                          m_backendWfTimecode++, nowNs, !coverage.empty());
+                                          m_backendWfTimecode++, nowNs, !coverage.empty(),
+                                          coverage.unsmoothed);
         }
     }
 }

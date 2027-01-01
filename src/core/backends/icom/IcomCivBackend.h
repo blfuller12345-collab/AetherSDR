@@ -84,6 +84,7 @@ public:
     void setPanPreamp(const QString& panId, int step) override;
     void setPanAttenuator(const QString& panId, int step) override;
     void setPanScopeMode(const QString& panId, int index) override;
+    void setPanOverscan(const QString& panId, bool wanted) override;
     void setSliceRxAntenna(int sliceId, const QString& antenna) override;
     ReceiveDispatch requestSliceDsp(int sliceId, const SliceDspRequest& request) override;
     ReceiveDispatch requestSliceControl(int sliceId, const SliceControlRequest& request) override;
@@ -812,6 +813,29 @@ private:
     int m_scopeEdgeNumber = 0;
     std::int64_t m_scopeLowerHz = 0;
     std::int64_t m_scopeUpperHz = 0;
+    // Overscan: the radio is asked for a wider window than the view shows, so
+    // the 3D surface has spectrum for its corners. m_scope*Hz, m_scopeEdgeTarget
+    // and m_scopeEdgeWritten all hold the VIEW; only the CI-V write and the
+    // sweep's own bounds are the radio's wider window.
+    struct ScopeOverscan {
+        int range = 0;
+        ScopeEdgeWindow radio;
+        ScopeEdgeWindow view;
+    };
+    [[nodiscard]] ScopeEdgeWindow scopeRadioWindow(int rangeNumber, const ScopeEdgeWindow& view) const;
+    [[nodiscard]] ScopeEdgeWindow scopeViewForSweep(const ScopeFrame& sweep);
+    void noteScopeOverscan(int rangeNumber, const ScopeEdgeWindow& view);
+    void loadScopeOverscan();
+    void saveScopeOverscan();
+    void settleScopeOverscan(const ScopeFrame& sweep);
+    // Unset until the view has said, so a connect does not write twice.
+    std::optional<bool> m_scopeOverscanWanted;
+    std::deque<ScopeOverscan> m_scopeOverscans;   // newest first
+    std::optional<ScopeOverscan> m_scopeOverscanShown;
+    bool m_scopeOverscanLoaded = false;
+    std::optional<ScopeEdgeWindow> m_scopeOverscanTried;
+    int m_scopeOverscanTries = 0;
+    QTimer* m_scopeOverscanSaveTimer = nullptr;
     std::optional<ScopeEdgeWindow> m_scopeEdgeTarget;
     std::optional<ScopeEdgeWindow> m_scopeEdgeWritten;
     int m_scopeEdgeTargetRange = 0;

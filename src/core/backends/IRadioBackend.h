@@ -626,6 +626,15 @@ public:
         Q_UNUSED(panId);
         Q_UNUSED(index);
     }
+    // The view can draw spectrum beyond its edges (the 3D surface's corners).
+    // A backend whose radio sends only the requested window may ask for a wider
+    // one and attach it as SpectrumCoverage; the shown window must not change.
+    // Called often with the same value, so an unchanged value must be a no-op.
+    virtual void setPanOverscan(const QString& panId, bool wanted)
+    {
+        Q_UNUSED(panId);
+        Q_UNUSED(wanted);
+    }
     virtual void setSliceRxAntenna(int sliceId, const QString& antenna)
     {
         Q_UNUSED(sliceId);

@@ -14,6 +14,12 @@ public:
     static QString username();
     static void setUsername(const QString& username);
 
+    // The view each widened scope window was asked for, by edge range. The radio
+    // keeps the wide window in its slot, so a restart needs this to show the
+    // same view again.
+    static QJsonObject scopeOverscan(const QString& model);
+    static void setScopeOverscan(const QString& model, const QJsonObject& windows);
+
     static bool wakeOnConnect();
     static void setWakeOnConnect(bool enabled);
     static bool standbyOnDisconnect();

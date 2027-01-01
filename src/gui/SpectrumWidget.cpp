@@ -9517,7 +9517,8 @@ void SpectrumWidget::updateSpectrum(const QVector<float>& binsDbm, const Spectru
 
 void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
                                         double lowFreqMhz, double highFreqMhz,
-                                        quint32 timecode, bool coherentSpectrumCoverage)
+                                        quint32 timecode, bool coherentSpectrumCoverage,
+                                        bool unsmoothedCoverage)
 {
     PerfUpdateScope perfScope(PerfUpdateScope::Kind::Waterfall);
     // Native waterfall tiles carry intensity values (int16/128.0f, ~96-120 on HF).
@@ -9765,13 +9766,30 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
     // loop if a backend ever delivers more than one row per update. Skip it
     // entirely in 2D mode since appendDssWaterfallRow() is a no-op there.
     const bool is3DMode = (m_spectrumRenderMode == SpectrumRenderMode::Mode3D);
-    const QVector<float> dssSupplemental = is3DMode
+    const bool finalCoverage = coherentSpectrumCoverage && !unsmoothedCoverage;
+    QVector<float> dssSupplemental = is3DMode
         ? buildNativeDssSupplementalRow(
             binsIntensity, lowFreqMhz, highFreqMhz, coherentSpectrumCoverage)
         : QVector<float>{};
+    if (is3DMode && coherentSpectrumCoverage && unsmoothedCoverage) {
+        // The rows inside the view come from the averaged trace below. Average
+        // the coverage the same way, or the corners look rougher than the rest.
+        const double toleranceMhz = tileBw * 0.5;
+        if (m_dssCoverageSmoothed.size() == dssSupplemental.size()
+            && std::abs(m_dssCoverageLowMhz - lowFreqMhz) < toleranceMhz
+            && std::abs(m_dssCoverageHighMhz - highFreqMhz) < toleranceMhz) {
+            for (int i = 0; i < dssSupplemental.size(); ++i) {
+                dssSupplemental[i] = SMOOTH_ALPHA * dssSupplemental[i]
+                    + (1.0f - SMOOTH_ALPHA) * m_dssCoverageSmoothed[i];
+            }
+        }
+        m_dssCoverageSmoothed = dssSupplemental;
+        m_dssCoverageLowMhz = lowFreqMhz;
+        m_dssCoverageHighMhz = highFreqMhz;
+    }
     QVector<float> coherentPrimary;
     double coherentCenterMhz = 0, coherentBandwidthMhz = 0;
-    if (is3DMode && coherentSpectrumCoverage) {
+    if (is3DMode && finalCoverage) {
         // A later live FFT may already have reached the widget while this
         // history row waited for presentation. Derive both surfaces from THIS
         // observation. Keep the close-view bin density and stamp only genuine
@@ -9822,7 +9840,7 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
             supplementalLevels.constData(),
             outputFrames.supplementalFrame.centerMhz,
             outputFrames.supplementalFrame.bandwidthMhz);
-        if (coherentSpectrumCoverage) {
+        if (finalCoverage) {
             appendDssWaterfallRow(coherentPrimary, coherentCenterMhz, coherentBandwidthMhz,
                 true, dssSupplemental, incomingSupplementalCenterMhz,
                 incomingSupplementalBandwidthMhz, true);
@@ -9830,7 +9848,7 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
             appendDssWaterfallRow(croppedBinsForDisplay(displaySpectrumBins()),
                                  m_centerMhz, displayBw, true,
                                  dssSupplemental, incomingSupplementalCenterMhz,
-                                 incomingSupplementalBandwidthMhz, coherentSpectrumCoverage);
+                                 incomingSupplementalBandwidthMhz, finalCoverage);
         } else {
             appendDssWaterfallRow(
                 displaySpectrumBins(),
@@ -9839,7 +9857,7 @@ void SpectrumWidget::updateWaterfallRow(const QVector<float>& binsIntensity,
                 true,
                 dssSupplemental,
                 incomingSupplementalCenterMhz,
-                incomingSupplementalBandwidthMhz, coherentSpectrumCoverage);
+                incomingSupplementalBandwidthMhz, finalCoverage);
         }
         if (m_wfLive) {
             // The whole tile gets one start() after the loop; don't restart the

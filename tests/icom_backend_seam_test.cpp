@@ -22,6 +22,8 @@
 #include <QEvent>
 #include <QHostAddress>
 #include <QHostInfo>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QLoggingCategory>
 #include <QObject>
 #include <QPointer>
@@ -1646,6 +1648,111 @@ void testScrollFPanIntents()
     edges = edgeWrites(Access::issued(backend));
     check(edges.size() == 1 && edges.front().upperHz - edges.front().lowerHz == 50'000,
           "a zoom costs one edge write, at the new width");
+}
+
+// Overscan: the radio streams a wider window than the view shows, and the extra
+// travels as coverage. Every view the operator sees must stay as it was.
+void testScopeOverscan()
+{
+    IcomSettings::setScopeOverscan(QStringLiteral("IC-7300MK2"), {});
+    IcomCivBackend backend;
+    Access::prepare(backend, "IC-7300MK2");
+    Access::scrollF(backend);
+    Access::deliver(backend, frame(cmd::kScope, scope::kEdgeNumber, {0x00, 0x04}));
+    Access::deliver(backend, frequencyEcho(14'050'000));
+    Access::deliver(backend, *scopeEdgeSweep(14'000'000, 14'100'000));
+    Access::forget(backend);
+    Access::deliver(backend, *scopeEdgeSweep(14'000'000, 14'100'000));
+    check(edgeWrites(Access::issued(backend)).empty(), "without a request the scope window is left alone");
+
+    double centre = 0, width = 0;
+    QByteArray bins;
+    SpectrumCoverage coverage;
+    QObject::connect(&backend, &IRadioBackend::panCenterBandwidthChanged, &backend,
+                     [&](const QString&, double c, double w) { centre = c; width = w; });
+    QObject::connect(&backend, &IRadioBackend::spectrumFrameReady, &backend,
+                     [&](int, const QByteArray& b, const SpectrumCoverage& c) { bins = b; coverage = c; });
+    const auto shows = [&](double c, double w) {
+        return std::fabs(centre - c) < 1e-6 && std::fabs(width - w) < 1e-6;
+    };
+
+    backend.setPanOverscan(QStringLiteral("0"), true);
+    Access::forget(backend);
+    Access::deliver(backend, *scopeEdgeSweep(14'000'000, 14'100'000));
+    Access::settleScope(backend);
+    auto edges = edgeWrites(Access::issued(backend));
+    check(edges.size() == 1 && edges.front().range == 6 && edges.front().slot == 4
+              && edges.front().lowerHz == 13'967'000 && edges.front().upperHz == 14'134'000,
+          "overscan asks the radio for 1/0.60 of the view");
+    check(shows(14.05, 0.1), "and the view does not move");
+
+    Access::forget(backend);
+    for (int i = 0; i < 4; ++i) { Access::deliver(backend, *scopeEdgeSweep(13'967'000, 14'134'000)); }
+    Access::settleScope(backend);
+    check(shows(14.05, 0.1), "the wide sweep still shows the operator's view");
+    check(bins.size() == coverage.bins.size() && coverage.valid() && coverage.unsmoothed
+              && std::fabs(coverage.lowMhz - 13.967) < 1e-9 && std::fabs(coverage.highMhz - 14.134) < 1e-9,
+          "and carries the whole sweep as coverage");
+    check(edgeWrites(Access::issued(backend)).empty(), "a settled window costs no more writes");
+
+    Access::forget(backend);
+    backend.setPanCenter(QStringLiteral("0"), 14'030'000.0, IRadioBackend::PanCenterIntent::Drag);
+    Access::settleScope(backend);
+    edges = edgeWrites(Access::issued(backend));
+    check(edges.size() == 1 && edges.front().lowerHz == 13'947'000 && edges.front().upperHz == 14'114'000,
+          "a drag moves the wide window by the same amount");
+    Access::deliver(backend, *scopeEdgeSweep(13'947'000, 14'114'000));
+    check(shows(14.03, 0.1), "and the view lands where it was dragged");
+
+    // SCROLL-F moves the window itself when the radio is tuned past its edge.
+    Access::forget(backend);
+    Access::deliver(backend, *scopeEdgeSweep(14'114'000, 14'281'000));
+    check(shows(14.197, 0.1), "a window the radio scrolled keeps the view's width and place");
+    Access::settleScope(backend);
+    check(edgeWrites(Access::issued(backend)).empty(), "and is not written back");
+
+    // Two views can need the same 1 MHz window. The newest one is shown.
+    Access::forget(backend);
+    backend.setPanBandwidth(QStringLiteral("0"), 800'000.0);
+    Access::settleScope(backend);
+    edges = edgeWrites(Access::issued(backend));
+    check(!edges.empty() && edges.back().upperHz - edges.back().lowerHz == 1'000'000,
+          "the radio's 1 MHz limit caps the wide window");
+    if (!edges.empty()) {
+        const auto cap = *scopeEdgeSweep(edges.back().lowerHz, edges.back().upperHz);
+        Access::deliver(backend, cap);
+        check(std::fabs(width - 0.8) < 1e-6, "an 800 kHz view is shown");
+        backend.setPanBandwidth(QStringLiteral("0"), 700'000.0);
+        Access::deliver(backend, cap);
+        Access::settleScope(backend);
+        Access::deliver(backend, cap);
+        check(std::fabs(width - 0.7) < 1e-6, "zooming inside the same window still zooms");
+    }
+
+    backend.setPanOverscan(QStringLiteral("0"), false);
+    const double lastCentre = centre, lastWidth = width;
+    if (!edges.empty()) {
+        Access::forget(backend);
+        Access::deliver(backend, *scopeEdgeSweep(edges.back().lowerHz, edges.back().upperHz));
+        Access::settleScope(backend);
+        const auto back = edgeWrites(Access::issued(backend));
+        check(back.size() == 1 && back.front().upperHz - back.front().lowerHz == 700'000
+                  && shows(lastCentre, lastWidth),
+              "turning overscan off gives the radio the view's own window back");
+    }
+
+    // A restart: the radio kept the wide window, the settings know its view.
+    IcomSettings::setScopeOverscan(QStringLiteral("IC-7300MK2"),
+        QJsonObject{{QStringLiteral("6"), QJsonArray{13967000.0, 14134000.0, 14000000.0, 14100000.0}}});
+    IcomCivBackend restarted;
+    Access::prepare(restarted, "IC-7300MK2");
+    Access::scrollF(restarted);
+    QSignalSpy pan(&restarted, &IRadioBackend::panCenterBandwidthChanged);
+    Access::deliver(restarted, frequencyEcho(14'050'000));
+    Access::deliver(restarted, *scopeEdgeSweep(13'967'000, 14'134'000));
+    check(!pan.isEmpty() && std::fabs(pan.last().at(2).toDouble() - 0.1) < 1e-6,
+          "after a restart the saved view is shown, not the wide window");
+    IcomSettings::setScopeOverscan(QStringLiteral("IC-7300MK2"), {});
 }
 
 // Gestures inside the 200 ms throttle coalesce into one write of the latest window.
@@ -4655,6 +4762,7 @@ int main(int argc, char** argv)
     testFixedOnOperatorSlotRefusesGestures();
     testZoomPlacementFollowsScopeMode();
     testScopeStartupInitialisesFromRadio();
+    testScopeOverscan();
     testScopeStartupKeepsTheOperatorsSlot();
     testRefusedTuneDropsItsQueuedWindow();
     testCorrectiveDragSurvivesAnUnconfirmedWrite();

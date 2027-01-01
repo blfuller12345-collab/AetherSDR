@@ -126,7 +126,9 @@ int main(int argc, char** argv)
           "CI-V-resolved IC-7300MK2 is not classified as experimental");
     check(!ic705Notice,
           "CI-V-resolved IC-705 is not classified as experimental");
-    for (const QString& model : {QStringLiteral("IC-9700"), QStringLiteral("Unknown Icom"),
+    check(!experimentalRadioDescriptor(QStringLiteral("icom"), QStringLiteral("IC-9700")),
+          "CI-V-resolved IC-9700 is not classified as experimental");
+    for (const QString& model : {QStringLiteral("IC-9100"), QStringLiteral("Unknown Icom"),
                                  QStringLiteral("IC-7050")}) {
         const auto notice = experimentalRadioDescriptor(QStringLiteral("icom"), model);
         check(notice && icomNotice && notice->noticeSettingKey == icomNotice->noticeSettingKey,

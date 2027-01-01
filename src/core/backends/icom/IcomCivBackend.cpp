@@ -6,7 +6,9 @@
 #include <QHash>
 #include <QHostAddress>
 #include <QHostInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QLoggingCategory>
 #include <QScopeGuard>
 #include <QThread>
@@ -80,6 +82,13 @@ constexpr int kIcomCwPitchSpan = kIcomCwLimits.maximumPitchHz - kIcomCwLimits.mi
 constexpr int kTunerRetrySlots = 20;
 constexpr double kPanDragDeadZoneFraction = 0.01;
 constexpr int kScopeEdgeHoldMs = 1000;
+// The 3D surface's back edge is 0.60 of its front (DssRenderer::kBackWidthFrac),
+// so this much more spectrum than the view fills its corners.
+constexpr double kScopeOverscanFactor = 1.0 / 0.60;
+constexpr std::size_t kScopeOverscanRemembered = 24;
+constexpr int kScopeOverscanMaxTries = 3;
+constexpr qint64 kScopeOverscanRetryMs = 2000;
+constexpr int kScopeOverscanSaveMs = 1000;
 constexpr int kScopeEdgeQueuedHoldMs = 8000;
 constexpr std::int64_t kScopeEdgeMatchHz = 1000;
 constexpr int kScopeBlankSweepMs = 300;
@@ -2769,6 +2778,7 @@ void IcomCivBackend::requestScopeEdgeWindow(double centreHz, double widthHz, con
     const double beforeWidth = before ? static_cast<double>(before->upperHz - before->lowerHz) : 0.0;
     m_scopeEdgeTarget = w;
     m_scopeEdgeTargetRange = range->number;
+    noteScopeOverscan(range->number, w);
     m_scopeEdgeHoldUntilMs = nowMs() + kScopeEdgeHoldMs;
     qCDebug(lcIcomPan) << "scope edge target (" << why << "):" << w.lowerHz << "-" << w.upperHz
                        << "Hz, range" << range->number << "slot" << scopeEdgeSlot();
@@ -2822,14 +2832,205 @@ void IcomCivBackend::flushScopeEdgeWrite()
     }
 }
 
+void IcomCivBackend::setPanOverscan(const QString& id, bool wanted)
+{
+    if (id != panId() || m_scopeOverscanWanted == wanted) {
+        return;
+    }
+    // Two-receiver sets publish their own windows and take no overscan.
+    if (hasDualReceivers() || !scopeModesOffered()) {
+        return;
+    }
+    m_scopeOverscanWanted = wanted;
+    m_scopeOverscanTried.reset();
+    m_scopeOverscanTries = 0;
+}
+
+ScopeEdgeWindow IcomCivBackend::scopeRadioWindow(int rangeNumber, const ScopeEdgeWindow& view) const
+{
+    if (!m_scopeOverscanWanted.value_or(false)) {
+        return view;
+    }
+    for (const ScopeEdgeRange& range : scopeEdgeRanges()) {
+        if (range.number != rangeNumber) {
+            continue;
+        }
+        const double centre = (static_cast<double>(view.lowerHz) + view.upperHz) / 2.0;
+        const double width = static_cast<double>(view.upperHz - view.lowerHz);
+        const ScopeEdgeWindow radio =
+            clampScopeEdgeWindow(range, centre, width * kScopeOverscanFactor);
+        if (radio.lowerHz <= view.lowerHz && radio.upperHz >= view.upperHz) {
+            return radio;
+        }
+    }
+    return view;
+}
+
+void IcomCivBackend::noteScopeOverscan(int rangeNumber, const ScopeEdgeWindow& view)
+{
+    const ScopeEdgeWindow radio = scopeRadioWindow(rangeNumber, view);
+    // Two views can share one radio window at the 1 MHz limit: the newest wins.
+    std::erase_if(m_scopeOverscans, [&](const ScopeOverscan& o) {
+        return o.radio.lowerHz == radio.lowerHz && o.radio.upperHz == radio.upperHz;
+    });
+    m_scopeOverscans.push_front({rangeNumber, radio, view});
+    if (m_scopeOverscans.size() > kScopeOverscanRemembered) {
+        m_scopeOverscans.pop_back();
+    }
+}
+
+void IcomCivBackend::loadScopeOverscan()
+{
+    if (m_scopeOverscanLoaded || !m_model) {
+        return;
+    }
+    m_scopeOverscanLoaded = true;
+    const QJsonObject saved =
+        IcomSettings::scopeOverscan(QString::fromUtf8(m_model->name.data(),
+                                                      static_cast<qsizetype>(m_model->name.size())));
+    for (const ScopeEdgeRange& range : scopeEdgeRanges()) {
+        const QJsonArray w = saved.value(QString::number(range.number)).toArray();
+        if (w.size() != 4) {
+            continue;
+        }
+        const auto hz = [&w](int i) { return static_cast<std::uint64_t>(std::max(0.0, w.at(i).toDouble())); };
+        const ScopeOverscan o{range.number, {hz(0), hz(1)}, {hz(2), hz(3)}};
+        if (o.radio.lowerHz <= o.view.lowerHz && o.view.lowerHz < o.view.upperHz
+            && o.view.upperHz <= o.radio.upperHz) {
+            m_scopeOverscans.push_back(o);
+        }
+    }
+}
+
+void IcomCivBackend::saveScopeOverscan()
+{
+    if (!m_scopeOverscanShown || !m_model) {
+        return;
+    }
+    const QString model = QString::fromUtf8(m_model->name.data(),
+                                            static_cast<qsizetype>(m_model->name.size()));
+    const ScopeOverscan& o = *m_scopeOverscanShown;
+    QJsonObject saved = IcomSettings::scopeOverscan(model);
+    saved.insert(QString::number(o.range),
+                 QJsonArray{static_cast<double>(o.radio.lowerHz), static_cast<double>(o.radio.upperHz),
+                            static_cast<double>(o.view.lowerHz), static_cast<double>(o.view.upperHz)});
+    IcomSettings::setScopeOverscan(model, saved);
+}
+
+// The view a sweep belongs to. A window this backend asked for maps back
+// exactly. SCROLL-F moves its window by itself, at the same width, so the view
+// moves with it. Any other window was chosen elsewhere and is the view.
+ScopeEdgeWindow IcomCivBackend::scopeViewForSweep(const ScopeFrame& sweep)
+{
+    const ScopeEdgeWindow radio{static_cast<std::uint64_t>(std::max<std::int64_t>(0, sweep.startHz)),
+                                static_cast<std::uint64_t>(std::max<std::int64_t>(0, sweep.endHz))};
+    if (sweep.startHz < 0 || sweep.bandwidthHz() <= 0 || sweep.outOfRange || !scopeModesOffered()
+        || !scopeModeHoldsView(sweep.mode)) {
+        return radio;
+    }
+    const auto range = scopeEdgeRangeAt(static_cast<std::uint64_t>(sweep.centreHz()));
+    if (!range) {
+        return radio;
+    }
+    loadScopeOverscan();
+    const auto near = [](std::uint64_t a, std::uint64_t b) {
+        return std::llabs(static_cast<std::int64_t>(a) - static_cast<std::int64_t>(b))
+            <= kScopeEdgeMatchHz;
+    };
+    std::optional<ScopeOverscan> found;
+    const auto known = std::ranges::find_if(m_scopeOverscans, [&](const ScopeOverscan& o) {
+        return near(o.radio.lowerHz, radio.lowerHz) && near(o.radio.upperHz, radio.upperHz);
+    });
+    if (known != m_scopeOverscans.end()) {
+        found = *known;
+    } else if (sweep.mode == ScopeMode::ScrollF && m_scopeOverscanShown) {
+        const ScopeOverscan& last = *m_scopeOverscanShown;
+        const std::uint64_t lastWidth = last.radio.upperHz - last.radio.lowerHz;
+        if (near(lastWidth, radio.upperHz - radio.lowerHz)) {
+            found = ScopeOverscan{range->number, radio,
+                                  {radio.lowerHz + (last.view.lowerHz - last.radio.lowerHz),
+                                   radio.lowerHz + (last.view.upperHz - last.radio.lowerHz)}};
+        }
+    }
+    if (!found) {
+        found = ScopeOverscan{range->number, radio, radio};
+    }
+    found->radio = radio;
+    found->view.lowerHz = std::max(found->view.lowerHz, radio.lowerHz);
+    found->view.upperHz = std::min(found->view.upperHz, radio.upperHz);
+    const bool changed = !m_scopeOverscanShown
+        || m_scopeOverscanShown->radio.lowerHz != found->radio.lowerHz
+        || m_scopeOverscanShown->radio.upperHz != found->radio.upperHz
+        || m_scopeOverscanShown->view.lowerHz != found->view.lowerHz
+        || m_scopeOverscanShown->view.upperHz != found->view.upperHz;
+    m_scopeOverscanShown = found;
+    if (changed && m_scopeOverscanWanted) {
+        if (!m_scopeOverscanSaveTimer) {
+            m_scopeOverscanSaveTimer = new QTimer(this);
+            m_scopeOverscanSaveTimer->setSingleShot(true);
+            connect(m_scopeOverscanSaveTimer, &QTimer::timeout, this,
+                    &IcomCivBackend::saveScopeOverscan);
+        }
+        m_scopeOverscanSaveTimer->start(kScopeOverscanSaveMs);
+    }
+    return found->view;
+}
+
+// Bring the radio's window in line with the view when nothing else is moving
+// it: after a connect, a 2D/3D switch, or a window chosen on the radio. A few
+// tries, then the radio is left alone.
+void IcomCivBackend::settleScopeOverscan(const ScopeFrame& sweep)
+{
+    if (!m_scopeOverscanWanted || !m_scopeOverscanShown || m_scopeEdgeTarget
+        || m_scopePendingCentreHz || !m_session || !m_connected || m_scopeInitPending
+        || sweep.outOfRange || sweep.bandwidthHz() <= 0
+        || !scopeModeHoldsView(sweep.mode) || !scopeWindowIsEdgeDriven()
+        || scopeModeChangeInFlight() || m_scopeEdgeNumber != scopeEdgeSlot()
+        || (hasSelectedBandDualwatch() && m_confirmedScopeSource != 0)) {
+        return;
+    }
+    const auto range = scopeEdgeRangeAt(static_cast<std::uint64_t>(sweep.centreHz()));
+    if (!range || subScopeOutsideRange(*range)) {
+        return;
+    }
+    const ScopeEdgeWindow view = m_scopeOverscanShown->view;
+    const ScopeEdgeWindow want = scopeRadioWindow(range->number, view);
+    // SCROLL-F can stop between whole kilohertz; an edge write cannot.
+    if (std::llabs(sweep.startHz - static_cast<std::int64_t>(want.lowerHz)) <= 2 * kScopeEdgeMatchHz
+        && std::llabs(sweep.endHz - static_cast<std::int64_t>(want.upperHz)) <= 2 * kScopeEdgeMatchHz) {
+        m_scopeOverscanTried.reset();
+        m_scopeOverscanTries = 0;
+        return;
+    }
+    if (m_scopeOverscanTried && m_scopeOverscanTried->lowerHz == want.lowerHz
+        && m_scopeOverscanTried->upperHz == want.upperHz) {
+        if (m_scopeOverscanTries >= kScopeOverscanMaxTries
+            || (m_scopeLastEdgeWriteMs
+                && nowMs() - *m_scopeLastEdgeWriteMs < kScopeOverscanRetryMs)) {
+            return;
+        }
+    } else {
+        m_scopeOverscanTried = want;
+        m_scopeOverscanTries = 0;
+    }
+    ++m_scopeOverscanTries;
+    noteScopeOverscan(range->number, view);
+    m_scopeEdgeTarget = view;
+    m_scopeEdgeTargetRange = range->number;
+    writeScopeEdgeWindow(range->number, view);
+}
+
 void IcomCivBackend::writeScopeEdgeWindow(int rangeNumber, const ScopeEdgeWindow& w)
 {
+    const ScopeEdgeWindow radio = scopeRadioWindow(rangeNumber, w);
+    noteScopeOverscan(rangeNumber, w);
     qCInfo(lcIcomPan) << "scope edge write: range" << rangeNumber << "slot" << scopeEdgeSlot()
+                      << radio.lowerHz << "-" << radio.upperHz << "Hz for a view of"
                       << w.lowerHz << "-" << w.upperHz << "Hz";
     const qint64 now = nowMs();
     m_scopeEdgeHoldUntilMs = std::max(m_scopeEdgeHoldUntilMs, now + kScopeEdgeQueuedHoldMs);
     queueWrite(cmdScopeFixedEdge(m_session->civAddress(), rangeNumber, scopeEdgeSlot(),
-                                 w.lowerHz, w.upperHz),
+                                 radio.lowerHz, radio.upperHz),
                "scope.edgewin", IcomCivScheduler::Priority::Operator, true);
     pumpCiv(now);
     m_scopeEdgeWritten = w;
@@ -3181,18 +3382,21 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             return;
         }
         noteSweepScopeMode(sweep->mode);
+        const ScopeEdgeWindow view = scopeViewForSweep(*sweep);
+        const std::int64_t viewStartHz = static_cast<std::int64_t>(view.lowerHz);
+        const std::int64_t viewEndHz = static_cast<std::int64_t>(view.upperHz);
         if (sweep->bandwidthHz() > 0
-            && (sweep->startHz != m_scopeLowerHz || sweep->endHz != m_scopeUpperHz)) {
+            && (viewStartHz != m_scopeLowerHz || viewEndHz != m_scopeUpperHz)) {
             qCDebug(lcIcomPan) << "sweep window" << sweep->startHz << "-" << sweep->endHz
                                << "mode" << static_cast<int>(sweep->mode) << "last edge write"
                                << (m_scopeLastEdgeWriteMs ? nowMs() - *m_scopeLastEdgeWriteMs : -1)
                                << "ms ago";
         }
         if (sweep->bandwidthHz() > 0) {
-            m_scopeCentreHz = sweep->centreHz();
-            m_scopeSpanHz   = sweep->bandwidthHz() / 2;
-            m_scopeLowerHz  = sweep->startHz;
-            m_scopeUpperHz  = sweep->endHz;
+            m_scopeCentreHz = (viewStartHz + viewEndHz) / 2;
+            m_scopeSpanHz   = (viewEndHz - viewStartHz) / 2;
+            m_scopeLowerHz  = viewStartHz;
+            m_scopeUpperHz  = viewEndHz;
         }
         // The deferred center request still owns the displayed geometry.
         // The latest sweep remains available to size its window.
@@ -3210,9 +3414,10 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
                 && (m_scopeEdgeWrittenRange != m_scopeEdgeTargetRange
                     || m_scopeEdgeWritten->lowerHz != t.lowerHz
                     || m_scopeEdgeWritten->upperHz != t.upperHz);
-            const bool arrived = !otherWrite && !earlierWriteOnWire(m_scopeEdgesOnWire, t)
-                && std::llabs(sweep->startHz - static_cast<std::int64_t>(t.lowerHz)) <= kScopeEdgeMatchHz
-                && std::llabs(sweep->endHz - static_cast<std::int64_t>(t.upperHz)) <= kScopeEdgeMatchHz;
+            const ScopeEdgeWindow onRadio = scopeRadioWindow(m_scopeEdgeTargetRange, t);
+            const bool arrived = !otherWrite && !earlierWriteOnWire(m_scopeEdgesOnWire, onRadio)
+                && std::llabs(sweep->startHz - static_cast<std::int64_t>(onRadio.lowerHz)) <= kScopeEdgeMatchHz
+                && std::llabs(sweep->endHz - static_cast<std::int64_t>(onRadio.upperHz)) <= kScopeEdgeMatchHz;
             const bool holding = edgeDriven && nowMs() < m_scopeEdgeHoldUntilMs;
             if (!arrived && holding) {
                 if (sweep->bandwidthHz() > 0) {
@@ -3246,9 +3451,8 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             && sweep->bandwidthHz() > 0 && sweep->startHz >= 0 && sweepRange && vfoRange
             && sweepRange->number == vfoRange->number) {
             m_scopeEnsureVfoVisible = false;
-            const ScopeEdgeWindow shown{static_cast<std::uint64_t>(sweep->startHz),
-                                        static_cast<std::uint64_t>(sweep->endHz)};
-            const double width = static_cast<double>(sweep->bandwidthHz());
+            const ScopeEdgeWindow shown = view;
+            const double width = static_cast<double>(viewEndHz - viewStartHz);
             const double zone = width * kScopeFollowZoneFraction;
             const double vfo = static_cast<double>(m_frequencyHz);
             if (vfo < static_cast<double>(shown.lowerHz) + zone
@@ -3258,6 +3462,19 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             }
         }
 
+        settleScopeOverscan(*sweep);
+        if (sweep->bandwidthHz() > 0 && viewEndHz > viewStartHz
+            && (viewStartHz > sweep->startHz || viewEndHz < sweep->endHz)) {
+            emit panCenterBandwidthChanged(
+                panId(), (static_cast<double>(viewStartHz) + static_cast<double>(viewEndHz)) / 2e6,
+                static_cast<double>(viewEndHz - viewStartHz) / 1e6);
+            SpectrumCoverage wide{floatBytes(dbm), static_cast<double>(sweep->startHz) / 1e6,
+                                  static_cast<double>(sweep->endHz) / 1e6};
+            wide.unsmoothed = true;
+            emit spectrumFrameReady(0, floatBytes(zoomToWindow(dbm, sweep->startHz, sweep->endHz,
+                                                               viewStartHz, viewEndHz)), wide);
+            return;
+        }
         emit panCenterBandwidthChanged(panId(),
                                        static_cast<double>(sweep->centreHz()) / 1e6,
                                        static_cast<double>(sweep->bandwidthHz()) / 1e6);

@@ -93,6 +93,12 @@ struct ScopeCalibration {
                                                std::int64_t dstStartHz, std::int64_t dstEndHz,
                                                float fillDbm);
 
+// The part of a sweep inside [dstStartHz, dstEndHz], spread over as many points
+// by linear interpolation. The destination must lie within the source.
+[[nodiscard]] std::vector<float> zoomToWindow(const std::vector<float>& dbm,
+                                              std::int64_t srcStartHz, std::int64_t srcEndHz,
+                                              std::int64_t dstStartHz, std::int64_t dstEndHz);
+
 [[nodiscard]] std::optional<double> scopeFollowCentre(double lowerHz, double upperHz,
                                                       double previousHz, double hz,
                                                       double zoneFraction,

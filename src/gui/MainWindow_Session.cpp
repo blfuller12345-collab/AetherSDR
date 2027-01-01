@@ -2600,7 +2600,8 @@ void MainWindow::wirePanLifecycle()
                                                 double high,
                                                 quint32 tc,
                                                 qint64 emittedNs,
-                                                bool coherentSpectrumCoverage) {
+                                                bool coherentSpectrumCoverage,
+                                                bool unsmoothedCoverage) {
         if (m_shuttingDown || !m_panStack) {
             return;
         }
@@ -2614,7 +2615,7 @@ void MainWindow::wirePanLifecycle()
             ReceivePresentationSource::Flex,
             ReceivePresentationSurface::Waterfall,
             [this, profileLoadFrameReady, streamId, bins, low, high, tc, frameGuard,
-             coherentSpectrumCoverage]() {
+             coherentSpectrumCoverage, unsmoothedCoverage]() {
                 if (m_shuttingDown || !m_panStack || !frameGuard.isCurrent()) {
                     return;
                 }
@@ -2665,7 +2666,12 @@ void MainWindow::wirePanLifecycle()
                                                        bins.size())) {
                                 return;
                             }
-                            sw->updateWaterfallRow(bins, rowLow, rowHigh, tc, coherentSpectrumCoverage);
+                            sw->updateWaterfallRow(bins, rowLow, rowHigh, tc, coherentSpectrumCoverage,
+                                                   unsmoothedCoverage);
+                            // Row by row, so a connect, a 2D/3D switch and the
+                            // 3D Span slider all reach the radio. The backend
+                            // ignores a value it already has.
+                            m_radioModel.setPanOverscanFor(pan->panId(), sw->wantsPanOverscan());
                             finishPanadapterConnectionAnimation();
                         }
                         return;
@@ -2674,7 +2680,8 @@ void MainWindow::wirePanLifecycle()
                 if (m_radioModel.panadapters().isEmpty()
                     && !profileLoadRadioStateWritesHeld()) {
                     if (auto* sw = spectrum()) {
-                        sw->updateWaterfallRow(bins, low, high, tc, coherentSpectrumCoverage);
+                        sw->updateWaterfallRow(bins, low, high, tc, coherentSpectrumCoverage,
+                                               unsmoothedCoverage);
                         finishPanadapterConnectionAnimation();
                     }
                 } else {

@@ -273,7 +273,8 @@ public:
     // the FFT-derived waterfall rows from updateSpectrum().
     void updateWaterfallRow(const QVector<float>& binsDbm,
                             double lowFreqMhz, double highFreqMhz,
-                            quint32 timecode = 0, bool coherentSpectrumCoverage = false);
+                            quint32 timecode = 0, bool coherentSpectrumCoverage = false,
+                            bool unsmoothedCoverage = false);
     void setKiwiSdrWaterfallAvailable(bool available);
     void setKiwiSdrWaterfallActive(bool active);
     bool kiwiSdrWaterfallActive() const { return m_kiwiSdrWaterfallActive; }
@@ -879,6 +880,11 @@ public:
     // widest useful span. Capped by the offscreen spectrum the source provides.
     void setDssRowSpan(int pct);
     int  dssRowSpan() const { return m_dssRowSpanPct; }
+    // The 3D surface can use spectrum beyond the view's edges. 3D Span 0 is off.
+    bool wantsPanOverscan() const
+    {
+        return m_spectrumRenderMode == SpectrumRenderMode::Mode3D && m_dssRowSpanPct > 0;
+    }
     // Re-read the owned 3D config object (profile recall re-applies it per pan).
     // legacyGain seeds 3D Gain when no object has been written yet.
     void loadDisplay3DSettings(int legacyGain = 70);
@@ -2130,6 +2136,10 @@ private:
     // does not know to look gets the intended view. Do not flip this to 0
     // without also solving the discoverability side.
     int   m_dssRowSpanPct{100};
+    // Unsmoothed backend coverage, averaged like the trace it sits beside.
+    QVector<float> m_dssCoverageSmoothed;
+    double m_dssCoverageLowMhz{0.0};
+    double m_dssCoverageHighMhz{0.0};
     float m_dssFloorAnchorDbm{-1000.0f};
     bool  m_dssFloorAnchorValid{false};
     DssZoomFloorSyncGate m_dssZoomFloorSync;

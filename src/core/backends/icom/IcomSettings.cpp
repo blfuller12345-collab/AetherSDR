@@ -83,6 +83,23 @@ void IcomSettings::writeObj(const QJsonObject& obj)
     s.save();
 }
 
+QJsonObject IcomSettings::scopeOverscan(const QString& model)
+{
+    return readObj().value(QStringLiteral("scopeOverscan")).toObject().value(model).toObject();
+}
+
+void IcomSettings::setScopeOverscan(const QString& model, const QJsonObject& windows)
+{
+    QJsonObject object = readObj();
+    QJsonObject models = object.value(QStringLiteral("scopeOverscan")).toObject();
+    if (models.value(model).toObject() == windows) {
+        return;
+    }
+    models.insert(model, windows);
+    object.insert(QStringLiteral("scopeOverscan"), models);
+    writeObj(object);
+}
+
 bool IcomSettings::wakeOnConnect()
 {
     return readObj().value(QStringLiteral("wakeOnConnect")).toBool(false);

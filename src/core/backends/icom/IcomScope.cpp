@@ -241,6 +241,29 @@ std::vector<float> remapToWindow(const std::vector<float>& dbm,
     return out;
 }
 
+std::vector<float> zoomToWindow(const std::vector<float>& dbm,
+                                std::int64_t srcStartHz, std::int64_t srcEndHz,
+                                std::int64_t dstStartHz, std::int64_t dstEndHz)
+{
+    const std::size_t n = dbm.size();
+    if (n < 2 || srcEndHz <= srcStartHz || dstEndHz <= dstStartHz) {
+        return dbm;
+    }
+    const double points = static_cast<double>(n);
+    const double binsPerHz = points / static_cast<double>(srcEndHz - srcStartHz);
+    const double stepHz = static_cast<double>(dstEndHz - dstStartHz) / points;
+    std::vector<float> out(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double hz = static_cast<double>(dstStartHz - srcStartHz)
+            + (static_cast<double>(i) + 0.5) * stepHz;
+        const double pos = std::clamp(hz * binsPerHz - 0.5, 0.0, points - 1.0);
+        const std::size_t low = std::min(static_cast<std::size_t>(pos), n - 2);
+        const float part = static_cast<float>(pos - static_cast<double>(low));
+        out[i] = dbm[low] + part * (dbm[low + 1] - dbm[low]);
+    }
+    return out;
+}
+
 std::optional<double> scopeFollowCentre(double lowerHz, double upperHz, double previousHz,
                                         double hz, double zoneFraction, double insetFraction)
 {

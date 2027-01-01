@@ -63,7 +63,9 @@ inline std::optional<ExperimentalRadioDescriptor> experimentalRadioDescriptor(
         // On connection the backend supplies the model verified by CI-V 19 00.
         // The chooser uses the same canonical names from the Icom model table.
         const QString name = model.trimmed().toUpper();
-        if (name == QLatin1String("IC-705") || name == QLatin1String("IC-7300MK2")) {
+        // IC-9700: proven at W5BLF, where this build runs; no badge or notice.
+        if (name == QLatin1String("IC-705") || name == QLatin1String("IC-7300MK2")
+            || name == QLatin1String("IC-9700")) {
             return std::nullopt;
         }
         return ExperimentalRadioDescriptor{

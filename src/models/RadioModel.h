@@ -1529,6 +1529,7 @@ public:
     // The radio's own scope mode — `index` addresses
     // PanadapterModel::scopeModeLabels. Seam-only, like the two above.
     void setPanScopeModeFor(const QString& panId, int index);
+    void setPanOverscanFor(const QString& panId, bool wanted);
 
     // Display controls — FFT (display pan set)
     void setPanAverage(int frames);
@@ -1644,7 +1645,8 @@ signals:
     void panFeedWaterfallRowReady(quint32 streamId, const QVector<float>& binsDbm,
                                   double lowFreqMhz, double highFreqMhz,
                                   quint32 timecode, qint64 emittedNs,
-                                  bool coherentSpectrumCoverage = false);
+                                  bool coherentSpectrumCoverage = false,
+                                  bool unsmoothedCoverage = false);
     void panFeedWaterfallAutoBlackLevel(quint32 streamId, quint32 autoBlack);
     // Demodulated RX audio from a backend that produces it in-process (HL2).
     // Owning typed PCM. A1 compatibility producers retain 24 kHz stereo.
