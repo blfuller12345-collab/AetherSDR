@@ -676,6 +676,7 @@ private:
     void takeDigiPermit(const QByteArray& payload);
     void checkDigiHold();
     void lowerDigiPower();
+    void noteDigiPower();
     void restoreDigiPower();
     bool digiMayTransmit() const;
     void finishDigiStart(quint64 token, int waitedMs);
@@ -693,6 +694,8 @@ private:
     QTimer* m_digiWeatherTimer{nullptr};
     QTimer* m_digiHoldTimer{nullptr};
     int m_digiPowerBack{-1};           // 2m power before DIGI, until it is back
+    int m_digiPower{50};               // DIGI's own power, never the operator's
+    bool m_digiPowerTaken{false};      // the radio reported DIGI's power once
     QElapsedTimer m_digiPermitAge;     // invalid: SOS never said anything
     QString m_digiPermit;              // "ok", or why packets must not be sent
     bool m_digiHeld{false};            // on and listening, transmitting nothing

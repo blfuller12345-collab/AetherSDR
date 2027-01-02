@@ -42,6 +42,7 @@ constexpr int kWeatherEveryMs = 10 * 60 * 1000;
 constexpr qint64 kWeatherTooOldMs = 5 * 60 * 1000;   // SOS sends one every minute
 constexpr int kHoldCheckMs = 2000;
 constexpr int kDigiPowerPercent = 50;                // 50 W: the IC-9700 makes 100 W on 2m
+constexpr auto kDigiPowerKey = "Ic9700DigiPower";    // as the operator last left it while DIGI ran
 constexpr int kBandSettleMs = 4000;                  // the new band's own power has been read by then
 constexpr auto kPowerBackKey = "Ic9700DigiPowerBack";
 constexpr qint64 kPermitSilentMs = 60 * 1000;        // SOS repeats it every 5 seconds
@@ -95,6 +96,7 @@ void MainWindow::wireDigi()
     powerTimer->start(kHoldCheckMs);
     m_digiHoldTimer = new QTimer(this);
     connect(m_digiHoldTimer, &QTimer::timeout, this, &MainWindow::checkDigiHold);
+    connect(m_digiHoldTimer, &QTimer::timeout, this, &MainWindow::noteDigiPower);
     m_digiWeatherTimer = new QTimer(this);
     connect(m_digiWeatherTimer, &QTimer::timeout, this, &MainWindow::sendDigiWeather);
     connect(&m_radioModel, &RadioModel::sliceRemoved, this, [this](int) {
@@ -265,7 +267,31 @@ void MainWindow::lowerDigiPower()
         settings.setValue(kPowerBackKey, QString::number(m_digiPowerBack));
         settings.save();
     }
-    tx.setRfPower(kDigiPowerPercent);
+    bool known = false;
+    const int saved = AppSettings::instance().value(kDigiPowerKey, QString()).toString().toInt(&known);
+    m_digiPower = known && saved >= 1 && saved <= 100 ? saved : kDigiPowerPercent;
+    m_digiPowerTaken = false;
+    tx.setRfPower(m_digiPower);
+}
+
+// Power changed while DIGI runs belongs to DIGI and is used next time. Only what
+// the radio itself reports counts, and only once it has reported DIGI's own
+// power: a late reading of the operator's power must not be taken for it.
+void MainWindow::noteDigiPower()
+{
+    const TransmitModel& tx = m_radioModel.transmitModel();
+    if (m_digiState != DigiState::On || !m_digiRepeats || !m_digiSlice || !onPacketChannel(*m_digiSlice)
+        || !m_digiSlice->isTxSlice() || !tx.rfPowerIsFromRadio()) { return; }
+    const int now = tx.rfPower();
+    if (!m_digiPowerTaken) {
+        m_digiPowerTaken = std::abs(now - m_digiPower) <= 1;
+        return;
+    }
+    if (now < 1 || std::abs(now - m_digiPower) <= 1) { return; }
+    m_digiPower = now;
+    auto& settings = AppSettings::instance();
+    settings.setValue(kDigiPowerKey, QString::number(now));
+    settings.save();
 }
 
 void MainWindow::restoreDigiPower()
