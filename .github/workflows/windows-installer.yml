@@ -858,7 +858,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: W5BLF-9700-DIGI-WX-Installer
+          name: W5BLF-27.1.1-Installer
           path: |
             AetherSDR-*.zip
             AetherSDR-*-setup.exe
@@ -883,7 +883,7 @@ jobs:
       - name: Download signed packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: W5BLF-9700-DIGI-WX-Installer
+          name: W5BLF-27.1.1-Installer
           path: .
 
       # Package debug symbols is continue-on-error, so the archive may not
@@ -947,7 +947,7 @@ jobs:
       - name: Download signed packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: W5BLF-9700-DIGI-WX-Installer
+          name: W5BLF-27.1.1-Installer
           path: .
 
       - name: Setup Microsoft Store Developer CLI
@@ -1016,7 +1016,7 @@ jobs:
       - name: Download verified Windows package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: W5BLF-9700-DIGI-WX-Installer
+          name: W5BLF-27.1.1-Installer
           path: flight-package
 
       - name: Validate developer flight configuration

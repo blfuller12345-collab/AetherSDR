@@ -4708,6 +4708,7 @@ void VfoWidget::setEscAutoStatus(const QString& text)
 
 void VfoWidget::onRotorHeadingSettled(int headingDeg)
 {
+    if (s_autoEscElsewhere) { return; }
     if (!m_slice || !m_escBtn || !m_escBtn->isChecked() || m_escSweep.active())
         return;
     auto& feed = RotorHeadingFeed::instance();
@@ -4735,6 +4736,10 @@ void VfoWidget::onRotorHeadingSettled(int headingDeg)
     setEscAutoStatus(QStringLiteral("New heading %1: press A to tune and save it").arg(deg));
 }
 
+// AetherRX's own Auto ESC moves phase, gain, mute and volume by itself. While it
+// runs, the saved setups and headings here neither follow it nor write over it.
+void VfoWidget::setAutoEscElsewhere(bool running) { s_autoEscElsewhere = running; }
+
 void VfoWidget::divSetupEvent()
 {
     // The radio resets some of these itself right after a band change or
@@ -4761,6 +4766,7 @@ void VfoWidget::divSetupSettingChanged()
 
 void VfoWidget::saveDivSetup(const QString& band)
 {
+    if (s_autoEscElsewhere) { return; }
     if (!m_slice || band.isEmpty())
         return;
     if (!m_slice->diversity() && !m_slice->isDiversityChild())
@@ -4789,6 +4795,7 @@ void VfoWidget::saveDivSetup(const QString& band)
 
 void VfoWidget::restoreDivSetup()
 {
+    if (s_autoEscElsewhere) { return; }
     if (!m_slice || m_divSetupBand.isEmpty() || m_escSweep.active())
         return;
     if (!m_slice->diversity() && !m_slice->isDiversityChild())

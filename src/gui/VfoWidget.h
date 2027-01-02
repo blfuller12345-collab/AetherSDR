@@ -60,6 +60,7 @@ class VfoWidget : public QWidget {
     Q_OBJECT
 
 public:
+    static void setAutoEscElsewhere(bool running);
     explicit VfoWidget(QWidget* parent = nullptr);
     ~VfoWidget() override;
 #ifdef HAVE_CW_RX_BACKENDS
@@ -670,6 +671,7 @@ private:
     void updateEscAutoAvailability();
     void showEscAutoMenu(const QPoint& globalPos);
     // Auto ESC heading memory: recall (or auto-tune) when the beam stops.
+    static inline bool s_autoEscElsewhere = false;
     void onRotorHeadingSettled(int headingDeg);
     void setEscAutoStatus(const QString& text);
     // Diversity setup memory: how this slice was last left on this band

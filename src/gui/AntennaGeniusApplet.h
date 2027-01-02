@@ -2,35 +2,33 @@
 
 #include "PeripheralConnectionSource.h"
 
-#include <QList>
-#include <QSet>
-#include <QString>
 #include <QWidget>
+#include <QList>
+#include <QString>
 
-#include <array>
-
-class QCheckBox;
-class QGridLayout;
-class QLabel;
-class QMenu;
 class QPushButton;
+class QLabel;
+class QComboBox;
+class QCheckBox;
+class QLineEdit;
 
 namespace AetherSDR {
 
 class AntennaGeniusModel;
-class AgAntennaLabel;
-class AgPortButton;
+struct AgDeviceInfo;
 
 // Antenna Genius applet — controls a 4O3A Antenna Genius switch.
 //
-// Laid out like 4O3A's own utility:
-//  - a tile per port: its band source (click to choose another), then its band
-//  - a row per antenna: [A] name [B]; in Split RX/TX each button is halved,
-//    RX on the left and TX on the right
-//  - a status line, only while there is something to report
-//  - Split RX/TX
-// The connection light is in the title bar; AppletPanel wires it to the signals.
-// Connecting is done in Radio Setup → Peripherals.
+// Layout (top to bottom):
+//  - Title bar: "ANTENNA GENIUS"
+//  - Device selector (if multiple devices found)
+//  - Connection status label
+//  - Port A section: band label, RX/TX antenna, antenna grid buttons
+//  - Port B section: same layout
+//  - AUTO toggle per port
+//
+// This is the layout AetherSDR had before 27.1, kept in W5BLF's build. The
+// connection light is in the title bar; AppletPanel wires it to the signals.
 class AntennaGeniusApplet : public QWidget {
     Q_OBJECT
 
@@ -52,49 +50,58 @@ signals:
     void deviceAnswered();   // one per answered ping
 
 private:
-    struct PortUi {
-        QWidget*     header{nullptr};
-        QPushButton* autoButton{nullptr};
-        QPushButton* bandButton{nullptr};
-        QString      shownBand;
-        QList<QWidget*>      cells;       // per antenna, holding its two buttons
-        QList<AgPortButton*> rxButtons;   // RX and TX together unless split
-        QList<AgPortButton*> txButtons;   // shown only in Split RX/TX
-    };
-    PortUi& port(int portId) { return m_ports[portId == 1 ? 0 : 1]; }
-
     bool hasShortcutPort(int portId) const;
     void buildUI();
+    void tryManualConnect();
+    void attemptDirectConnection(const AgDeviceInfo& info, bool force = false);
     void setConnectionSource(bool connected);
-    // A null colour token records the status without showing it.
-    void setConnectionStatus(const QString& text, const char* colorToken, bool announce = false);
-    void showOffline();
-    void showConnected(bool announce);
+    void setConnectionStatus(const QString& text, bool announce = false);
     void announceStatus(const QString& text);
-    void clearRows();
+    void syncFromModel();
     void rebuildAntennaButtons();
     void updatePortDisplay(int portId, bool announceChanges = false);
-    void refreshPortHeader(int portId, bool announceChanges = false);
-    void refreshAntennaNames();
-    void refreshRowVisibility();
     void applyAntennaSelectionMode();
-    void showSourceMenu(int portId);
-    void showBandMenu(int portId);
-    void closePortMenus();
-    QMenu* newPortMenu(QPushButton* button, const QString& objectName);
 
     AntennaGeniusModel* m_model{nullptr};
     bool m_updatingFromModel{false};
-    PeripheralConnectionSource::Source m_source{PeripheralConnectionSource::Source::Offline};
-    QSet<QString> m_seenSerials;   // Antenna Geniuses present now
-    QString m_initializationWarning;
-    quint64 m_selectionRefusalGeneration{0};
 
-    std::array<PortUi, 2> m_ports;
-    QGridLayout* m_rows{nullptr};
-    QList<AgAntennaLabel*> m_nameLabels;
-    QLabel*    m_statusLabel{nullptr};
-    QCheckBox* m_splitRxTxCheck{nullptr};
+    // Device selector (shown when multiple devices discovered)
+    QComboBox*   m_deviceCombo{nullptr};
+    QPushButton* m_connectBtn{nullptr};
+    QLabel*      m_statusLabel{nullptr};
+    PeripheralConnectionSource::Source m_source{PeripheralConnectionSource::Source::Offline};
+    QString      m_initializationWarning;
+    quint64      m_selectionRefusalGeneration{0};
+
+    // Manual IP entry (for remote connections without UDP discovery)
+    QLineEdit*   m_manualIpEdit{nullptr};
+    QCheckBox*   m_splitRxTxCheck{nullptr};
+
+    // Port A widgets
+    QLabel*      m_portABandLabel{nullptr};
+    QLabel*      m_portAAntLabel{nullptr};
+    QLabel*      m_portARxHeading{nullptr};
+    QLabel*      m_portATxHeading{nullptr};
+    QWidget*     m_portARxBtnGrid{nullptr};
+    QWidget*     m_portATxBtnGrid{nullptr};
+    QList<QPushButton*> m_portARxBtns;
+    QList<QPushButton*> m_portATxBtns;
+    QPushButton* m_portAAutoBtn{nullptr};
+
+    // Port B widgets
+    QLabel*      m_portBBandLabel{nullptr};
+    QLabel*      m_portBAntLabel{nullptr};
+    QLabel*      m_portBRxHeading{nullptr};
+    QLabel*      m_portBTxHeading{nullptr};
+    QWidget*     m_portBRxBtnGrid{nullptr};
+    QWidget*     m_portBTxBtnGrid{nullptr};
+    QList<QPushButton*> m_portBRxBtns;
+    QList<QPushButton*> m_portBTxBtns;
+    QPushButton* m_portBAutoBtn{nullptr};
+
+    // Port sections (for hiding Port B if device has only 1 port)
+    QWidget*     m_portASection{nullptr};
+    QWidget*     m_portBSection{nullptr};
 };
 
 } // namespace AetherSDR

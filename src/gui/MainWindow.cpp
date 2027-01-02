@@ -1257,6 +1257,7 @@ MainWindow::MainWindow(QWidget* parent)
         [this](const QString& panId) { return m_txLinearity ? m_txLinearity->lease(panId) : nullptr; },
         [this](const QString& panId) { return m_txLinearity ? m_txLinearity->awayFrom(panId) : std::nullopt; });
     connect(m_diversity, &DiversityModel::changed, this, [this] {
+        VfoWidget::setAutoEscElsewhere(m_diversity->isOn());
         const QString shown = m_diversity->isSecondShown() ? m_diversity->panId() : QString();
         for (PanadapterModel* pan : m_radioModel.panadapters()) {
             if (SpectrumWidget* sw = m_panStack ? m_panStack->spectrum(pan->panId()) : nullptr) {
