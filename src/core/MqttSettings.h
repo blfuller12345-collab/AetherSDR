@@ -93,6 +93,12 @@ inline constexpr QLatin1String kProfileLoadTopic {"aethersdr/profile/load"};
 // {"source":"Davis","tempF":71,"windMph":5,"windDeg":180,"gustMph":9,"humidity":60,
 //  "baroInHg":30.01,"rain1hIn":0,"rain24hIn":0.1,"rainDayIn":0}. Unknown = absent or null.
 inline constexpr QLatin1String kAprsWeatherTopic {"w5blf/sos/stat/aprswx"};
+// SOS to DIGI, every few seconds: "ok", or why nothing may be transmitted
+// (lightning, coax open). Silence after SOS has spoken holds the digipeater too.
+inline constexpr QLatin1String kDigiPermitTopic {"w5blf/sos/stat/digipermit"};
+// DIGI to SOS: each packet the radio heard, "SRC>DEST,DIGI*,WIDE2-1:text". The
+// asterisks are the digipeaters that sent it, so the last one is who was heard.
+inline constexpr QLatin1String kAprsHeardTopic {"w5blf/sos/cmd/aprsheard"};
 
 // Describes one internal MQTT topic for display in the settings dialog and
 // for driving the subscription/publish lists.  Topics with gateable=false

@@ -362,6 +362,8 @@ const QVector<InternalMqttTopicDef>& internalMqttSubscribeTopicDefs()
           QStringLiteral("2m beacon ON/OFF from the SOS prop page"), false },
         { QString(kAprsWeatherTopic),
           QStringLiteral("Davis / KLBX weather from SOS for the DIGI button"), false },
+        { QString(kDigiPermitTopic),
+          QStringLiteral("Lightning / coax stop from SOS for the DIGI button"), false },
     };
     return defs;
 }

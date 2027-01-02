@@ -672,6 +672,10 @@ private:
     void restoreAfterDigi(quint64 token, int waitedMs);
     void takeDigiWeather(const QByteArray& payload);
     void sendDigiWeather();
+    void publishDigiHeard(const QString& line);
+    void takeDigiPermit(const QByteArray& payload);
+    void checkDigiHold();
+    bool digiMayTransmit() const;
     void finishDigiStart(quint64 token, int waitedMs);
     void stopDigi(bool goBack);
     void returnFromDigi(quint64 token, int triesLeft);
@@ -685,6 +689,10 @@ private:
     bool m_digiRepeats{true};
     DigiWeather m_digiWeather;
     QTimer* m_digiWeatherTimer{nullptr};
+    QTimer* m_digiHoldTimer{nullptr};
+    QElapsedTimer m_digiPermitAge;     // invalid: SOS never said anything
+    QString m_digiPermit;              // "ok", or why packets must not be sent
+    bool m_digiHeld{false};            // on and listening, transmitting nothing
     QLabel* m_dualBandLabel{nullptr};
     QLabel* m_swapBandLabel{nullptr};   // beside DUAL, while both bands are open
     QString m_dualBandWorkspaceSeen;

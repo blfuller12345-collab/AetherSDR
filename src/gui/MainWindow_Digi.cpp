@@ -6,6 +6,7 @@
 #include "Ax25HfPacketDecodeDialog.h"
 #include "core/AppSettings.h"
 #include "core/LogManager.h"
+#include "core/MqttSettings.h"
 #include "models/AprsDigipeaterModel.h"
 #include "models/SliceModel.h"
 
@@ -38,6 +39,8 @@ constexpr int kWeatherSsid = 13;
 constexpr int kFirstWeatherMs = 20 * 1000;
 constexpr int kWeatherEveryMs = 10 * 60 * 1000;
 constexpr qint64 kWeatherTooOldMs = 5 * 60 * 1000;   // SOS sends one every minute
+constexpr int kHoldCheckMs = 2000;
+constexpr qint64 kPermitSilentMs = 60 * 1000;        // SOS repeats it every 5 seconds
 
 bool on2m(const SliceModel& slice)
 {
@@ -78,6 +81,8 @@ void MainWindow::wireDigi()
             if (SliceModel* slice = digiTxSlice()) { unlockDigi(slice); }
         });
     });
+    m_digiHoldTimer = new QTimer(this);
+    connect(m_digiHoldTimer, &QTimer::timeout, this, &MainWindow::checkDigiHold);
     m_digiWeatherTimer = new QTimer(this);
     connect(m_digiWeatherTimer, &QTimer::timeout, this, &MainWindow::sendDigiWeather);
     connect(&m_radioModel, &RadioModel::sliceRemoved, this, [this](int) {
@@ -98,10 +103,12 @@ void MainWindow::syncDigi()
         state = tr("Starting");
     } else if (m_digiState == DigiState::On) {
         // Amber: the radio can key by itself.
-        color = m_digiRepeats ? "#ffb000" : "#00e060";
-        state = m_digiRepeats ? tr("On, repeating") : tr("On, listening");
+        color = m_digiHeld ? "#ff5050" : (m_digiRepeats ? "#ffb000" : "#00e060");
+        state = m_digiHeld ? tr("On hold, not transmitting")
+                           : (m_digiRepeats ? tr("On, repeating") : tr("On, listening"));
     }
-    m_digiLabel->setText(m_digiState == DigiState::On && !m_digiRepeats ? tr("APRS") : tr("DIGI"));
+    m_digiLabel->setText(m_digiState == DigiState::On && !m_digiRepeats ? tr("APRS")
+                         : (m_digiState == DigiState::On && m_digiHeld ? tr("HOLD") : tr("DIGI")));
     m_digiLabel->setStyleSheet(
         QStringLiteral("QLabel { color: %1; font-weight: bold; font-size: 24px; }").arg(QLatin1String(color)));
     m_digiLabel->setAccessibleDescription(state);
@@ -288,7 +295,9 @@ void MainWindow::finishDigiStart(quint64 token, int waitedMs)
     QString why = m_radioModel.packetAudioProblem();
     if (why.isEmpty()) {
         Ax25HfPacketDecodeDialog* modem = ensureAx25HfPacketDecodeDialog();
-        why = modem ? modem->startPacket(m_digiSlice, m_digiRepeats) : tr("The packet modem isn't available.");
+        m_digiHeld = m_digiRepeats && !digiMayTransmit();
+        why = modem ? modem->startPacket(m_digiSlice, m_digiRepeats && !m_digiHeld)
+                    : tr("The packet modem isn't available.");
     }
     if (!why.isEmpty()) {
         stopDigi(true);
@@ -316,14 +325,19 @@ void MainWindow::finishDigiStart(quint64 token, int waitedMs)
         // Switched off in the AetherModem window.
         connect(m_radioModel.aprsDigipeater(), &AprsDigipeaterModel::disarmed, m_digiLinks, [this] {
             QTimer::singleShot(0, this, [this] {
-                if (m_digiState == DigiState::On && !m_radioModel.aprsDigipeater()->isEnabled()) {
+                if (m_digiState == DigiState::On && !m_digiHeld && !m_radioModel.aprsDigipeater()->isEnabled()) {
                     stopDigi(false);
                 }
             });
         });
     }
+    connect(m_radioModel.aprsDigipeater(), &AprsDigipeaterModel::heard, m_digiLinks,
+            [this](const QString&, const QString& line) { publishDigiHeard(line); });
     lockDigi();
-    if (m_digiRepeats) { m_digiWeatherTimer->start(kFirstWeatherMs); }
+    if (m_digiRepeats) {
+        m_digiWeatherTimer->start(kFirstWeatherMs);
+        m_digiHoldTimer->start(kHoldCheckMs);
+    }
     syncDigi();
     qCInfo(lcProtocol) << "DIGI on, repeats:" << m_digiRepeats;
     statusBar()->showMessage(m_digiRepeats
@@ -339,6 +353,8 @@ void MainWindow::stopDigi(bool goBack)
     const quint64 token = ++m_digiToken;
     if (QObject* links = std::exchange(m_digiLinks, nullptr)) { links->deleteLater(); }   // may be its caller
     if (m_digiWeatherTimer) { m_digiWeatherTimer->stop(); }
+    if (m_digiHoldTimer) { m_digiHoldTimer->stop(); }
+    m_digiHeld = false;
     if (m_ax25HfPacketDecodeDialog) { m_ax25HfPacketDecodeDialog->stopPacket(); }
     unlockDigi(m_digiSlice);
     syncDigi();
@@ -444,7 +460,7 @@ void MainWindow::takeDigiWeather(const QByteArray& payload)
 void MainWindow::sendDigiWeather()
 {
     if (m_digiWeatherTimer->interval() != kWeatherEveryMs) { m_digiWeatherTimer->start(kWeatherEveryMs); }
-    if (m_digiState != DigiState::On || !m_digiRepeats || !m_digiSlice || !onPacketChannel(*m_digiSlice)
+    if (m_digiState != DigiState::On || !m_digiRepeats || m_digiHeld || !m_digiSlice || !onPacketChannel(*m_digiSlice)
         || AppSettings::instance().value(kWeatherOffKey, "False").toString() == "True") { return; }
     if (!m_digiWeather.report.valid || !m_digiWeather.age.isValid()
         || m_digiWeather.age.elapsed() > kWeatherTooOldMs) {
@@ -455,6 +471,65 @@ void MainWindow::sendDigiWeather()
     if (!m_radioModel.aprsDigipeater()->sendWeather(m_digiWeather.report, m_digiWeather.source, kWeatherSsid)) {
         statusBar()->showMessage(
             tr("No APRS weather sent: type your GRID on the APRS tab of Tools > AetherModem."), 20000);
+    }
+}
+
+// What the radio itself heard, for the propagation page. Received packets only.
+void MainWindow::publishDigiHeard(const QString& line)
+{
+#ifdef HAVE_MQTT
+    if (m_digiState != DigiState::On || !m_digiSlice || !onPacketChannel(*m_digiSlice) || !m_mqttClient
+        || !m_mqttClient->isConnected()) { return; }
+    m_mqttClient->publish(QString(kAprsHeardTopic), line.toUtf8());
+#else
+    Q_UNUSED(line);
+#endif
+}
+
+void MainWindow::takeDigiPermit(const QByteArray& payload)
+{
+    m_digiPermit = QString::fromUtf8(payload).simplified().left(80);
+    m_digiPermitAge.start();
+    checkDigiHold();
+}
+
+// Without SOS there is nothing to ask. Once SOS has spoken, its silence counts
+// as no: the coax could open and nobody would say so.
+bool MainWindow::digiMayTransmit() const
+{
+    return !m_digiPermitAge.isValid()
+        || (m_digiPermit == QLatin1String("ok") && m_digiPermitAge.elapsed() < kPermitSilentMs);
+}
+
+// The radio stays on 144.390 and keeps listening. It sends again by itself.
+void MainWindow::checkDigiHold()
+{
+    if (m_digiState != DigiState::On || !m_digiRepeats || !m_digiSlice) { return; }
+    const bool hold = !digiMayTransmit();
+    if (hold == m_digiHeld) { return; }
+    Ax25HfPacketDecodeDialog* modem = ensureAx25HfPacketDecodeDialog();
+    if (!modem) { return; }
+    m_digiHeld = hold;   // first: switching the repeating off must not look like the operator did
+    QString why;
+    if (hold) {
+        modem->stopPacket();
+        why = modem->startPacket(m_digiSlice, false);
+    } else {
+        why = modem->startPacket(m_digiSlice, true);
+    }
+    qCInfo(lcProtocol) << "DIGI hold:" << hold << m_digiPermit;
+    if (!why.isEmpty()) {
+        stopDigi(false);
+        statusBar()->showMessage(why, 20000);
+        return;
+    }
+    syncDigi();
+    if (hold) {
+        statusBar()->showMessage(m_digiPermitAge.elapsed() < kPermitSilentMs
+            ? tr("DIGI is on hold, listening only: %1").arg(m_digiPermit)
+            : tr("DIGI is on hold, listening only: SOS stopped reporting."), 20000);
+    } else {
+        statusBar()->showMessage(tr("DIGI is repeating again."), 10000);
     }
 }
 

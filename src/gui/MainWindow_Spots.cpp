@@ -222,6 +222,7 @@ void MainWindow::wireSpotSubsystem()
     connect(m_mqttClient, &MqttClient::messageReceived,
             this, [this](const QString& topic, const QByteArray& payload) {
         if (topic == QString::fromLatin1(kAprsWeatherTopic)) { takeDigiWeather(payload); }
+        if (topic == QString::fromLatin1(kDigiPermitTopic)) { takeDigiPermit(payload); }
     });
 
     // aethersdr/cw/transmit → CWX keyer.
