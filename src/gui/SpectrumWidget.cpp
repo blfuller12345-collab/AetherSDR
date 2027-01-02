@@ -15365,9 +15365,9 @@ void SpectrumWidget::ensureDssMeshPipeline(QRhiResourceUpdateBatch* batch)
     const int rows = m_dssMeshRows;
     QVector<float> fill;
     QVector<float> line;
-    fill.reserve(dssFillStrips(rows) * dssVerticesPerStrip(m_dssMeshCols) * 3);
+    fill.reserve(qsizetype(dssFillStrips(rows)) * dssVerticesPerStrip(m_dssMeshCols) * 3);
     if (m_dssMeshLineVbo) {
-        line.reserve(rows * dssVerticesPerLineRow(m_dssMeshCols) * 3);
+        line.reserve(qsizetype(rows) * dssVerticesPerLineRow(m_dssMeshCols) * 3);
     }
     for (int rr = rows - 1; rr >= 0; --rr) {
         const float v = static_cast<float>(rr) / rows;   // 0 front .. ~1 back
@@ -15599,12 +15599,12 @@ void SpectrumWidget::initDssMeshPipeline()
     m_dssMeshCols = cols;
 
     m_dssMeshVbo = r->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
-                                dssFillStrips(meshRows) * dssVerticesPerStrip(cols)
+                                qsizetype(dssFillStrips(meshRows)) * dssVerticesPerStrip(cols)
                                     * 3 * sizeof(float));
     // The smooth style draws no ridge outlines.
     if (!m_dssSmoothSurface) {
         m_dssMeshLineVbo = r->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
-                                        meshRows * dssVerticesPerLineRow(cols)
+                                        qsizetype(meshRows) * dssVerticesPerLineRow(cols)
                                             * 3 * sizeof(float));
     }
     m_dssMeshUbo = r->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,

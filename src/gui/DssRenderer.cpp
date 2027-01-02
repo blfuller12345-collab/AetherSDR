@@ -700,7 +700,7 @@ void DssRenderer::appendHistoryRow(const QVector<float>& binsDbm,
     HistoryChunk& chunk = m_historyChunks[chunkIdx];
     if (!chunk.isAllocated()) {
         const int rowsInChunk = historyChunkRowCount(chunkIdx);
-        chunk.rows = QVector<qfloat16>(rowsInChunk * m_cols);
+        chunk.rows = QVector<qfloat16>(qsizetype(rowsInChunk) * m_cols);
         chunk.centerMhz = QVector<double>(rowsInChunk, 0.0);
         chunk.bandwidthMhz = QVector<double>(rowsInChunk, 0.0);
     }
@@ -720,7 +720,7 @@ void DssRenderer::appendHistoryRow(const QVector<float>& binsDbm,
         HistoryChunk& suppChunk = m_historySupplementalChunks[chunkIdx];
         if (!suppChunk.isAllocated()) {
             const int rowsInChunk = historyChunkRowCount(chunkIdx);
-            suppChunk.rows = QVector<qfloat16>(rowsInChunk * m_cols);
+            suppChunk.rows = QVector<qfloat16>(qsizetype(rowsInChunk) * m_cols);
             suppChunk.centerMhz = QVector<double>(rowsInChunk, 0.0);
             suppChunk.bandwidthMhz = QVector<double>(rowsInChunk, 0.0);
         }
