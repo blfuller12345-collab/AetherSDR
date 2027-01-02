@@ -64,9 +64,6 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
     if (!connected) {
         return false;
     }
-    if (caps.radioMicReplacesSeamAudio(micSelection)) {
-        return false;
-    }
     if (micSelection == u"PC") {
         return true;
     }
@@ -79,14 +76,12 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
 // only from a capability publish, so the change back to PC starts it.
 [[nodiscard]] inline bool txCaptureStartOnMicSelection(
     bool connected, const RadioCapabilities& caps, bool selectionChanged,
-    bool hasAnyTxStream, bool pcAudioEnabled = false)
+    bool hasAnyTxStream)
 {
     if (hasAnyTxStream) {
         return true;
     }
-    // An IC-9700 back from its own microphone has no stream either.
-    const bool radioOffersMic = caps.hasSelectableMicInputs && pcAudioEnabled;
-    return connected && selectionChanged && (caps.hostModulates || radioOffersMic)
+    return connected && selectionChanged && caps.hostModulates
         && caps.takesTxAudioOverSeam && caps.canTransmit;
 }
 
@@ -148,7 +143,7 @@ enum class NoInputDeviceWording { NoVoiceRf, NoComputerVoice };
         return !caps.hasSelectableMicInputs || micSelection == u"PC";
     }
     if (caps.takesTxAudioOverSeam) {
-        return pcAudioEnabled && !caps.radioMicReplacesSeamAudio(micSelection);
+        return pcAudioEnabled;
     }
     return caps.hasSelectableMicInputs && micSelection == u"PC";
 }

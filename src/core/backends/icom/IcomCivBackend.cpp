@@ -584,12 +584,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
     c.hasTuner = m.hasTransmit && profile.supports(IcomFeature::AntennaTuner);
     c.hasTunerMemories = false;
 
-    const auto modulation = modulationProfileFor(m);
-    c.hasSelectableMicInputs = m.hasTransmit && modulation && modulation->offersRadioMic;
-    if (c.hasSelectableMicInputs) {
-        c.micInputSet = RadioCapabilities::MicInputSet{
-            {QStringLiteral("PC"), QStringLiteral("MIC")}, false};
-    }
+    c.hasSelectableMicInputs = false;
 
     c.hasDownwardExpander = false;
     c.alcMeterUnit = QStringLiteral("Percent");
@@ -2058,7 +2053,6 @@ void IcomCivBackend::onSessionDisconnected(const QString& reason)
     m_squelchOn = false;
     m_pcAudioEnabled.reset();
     m_dataOffModRestore.reset();
-    m_radioMicFound = false;
     m_lastModInputWarning.clear();
     m_gpsSource = -1;
     m_gpsPositionValid = false;
@@ -2094,10 +2088,7 @@ void IcomCivBackend::checkModInput()
     };
 
     QStringList wrong;
-    // Where the P/CW mic source shows the input, only a PC choice contradicts it.
-    const bool expectsNetwork = !mod->offersRadioMic
-        || IcomSettings::radioMicForVoice() == std::optional<bool>(false);
-    if (!m_dataMode && expectsNetwork && m_pcAudioEnabled && *m_pcAudioEnabled && m_dataOffModInput >= 0
+    if (!m_dataMode && m_pcAudioEnabled && *m_pcAudioEnabled && m_dataOffModInput >= 0
         && m_dataOffModInput != mod->networkOnlyValue) {
         wrong << QStringLiteral("PC Audio is on but DATA OFF MOD is %1")
                      .arg(name(m_dataOffModInput));
@@ -2164,83 +2155,6 @@ QString IcomCivBackend::packetAudioProblem() const
     return QStringLiteral("DATA MOD is on %1, so packets would go out empty. On the radio: MENU > SET > "
                           "Connectors > MOD Input, set DATA MOD to %2. Leave DATA OFF MOD alone.")
         .arg(nameOf(input), nameOf(mod->networkOnlyValue));
-}
-
-// The voice input the radio reports, as the P/CW mic source shows it. Every
-// input but the network one is the radio's own.
-void IcomCivBackend::publishMicSelection()
-{
-    const auto mod = currentModulationProfile();
-    if (!mod || !mod->offersRadioMic || m_dataOffModInput < 0) {
-        return;
-    }
-    const bool network = m_dataOffModInput == mod->networkOnlyValue;
-    if (network || m_pcAudioEnabled.value_or(false)) {
-        m_radioMicFound = !network;
-    }
-    TransmitDelta t;
-    t.micSelection = network ? QStringLiteral("PC") : QStringLiteral("MIC");
-    emit transmitChanged(t);
-}
-
-bool IcomCivBackend::radioMicWanted() const
-{
-    const auto mod = currentModulationProfile();
-    return mod && mod->offersRadioMic
-        && IcomSettings::radioMicForVoice().value_or(m_radioMicFound);
-}
-
-void IcomCivBackend::writeDataOffModInput(std::uint8_t value)
-{
-    const auto mod = currentModulationProfile();
-    if (!mod) {
-        return;
-    }
-    const std::uint8_t addr = m_session ? m_session->civAddress() : m_model->civAddress;
-    sendUserCommand(cmdWriteSetting(addr, mod->dataOffInputItem, value));
-    if (mod->offersRadioMic) {
-        // The mic source and the level slider follow what the radio took.
-        const auto read = cmdReadSetting(addr, mod->dataOffInputItem);
-        queueRead(read, semanticKey(read), IcomCivScheduler::Priority::Operator, nowMs());
-        pumpCiv(nowMs());
-    }
-}
-
-// Only DATA OFF MOD, the voice input. DATA MOD feeds the digital programs and
-// is never written.
-ReceiveDispatch IcomCivBackend::selectMicInput(const QString& input)
-{
-    const auto mod = currentModulationProfile();
-    const bool mic = input == QLatin1String("MIC");
-    if (!mod || !mod->offersRadioMic || (!mic && input != QLatin1String("PC"))) {
-        return ReceiveDispatch::Unsupported;
-    }
-    IcomSettings::setRadioMicForVoice(mic);
-    checkModInput();
-    if (!mic && m_pcAudioEnabled && !*m_pcAudioEnabled) {
-        // Nothing would reach the radio: the choice takes effect with PC Audio.
-        emit configurationWarning(QStringLiteral(
-            "Turn on PC Audio to transmit with the computer's microphone. Until then "
-            "the radio uses its own."));
-        QMetaObject::invokeMethod(this, [this] { publishMicSelection(); }, Qt::QueuedConnection);
-        return ReceiveDispatch::Dispatched;
-    }
-    const auto hasMic = [&mod](int value) {
-        return std::ranges::any_of(mod->choices, [value](const ModulationInputChoice& choice) {
-            return choice.value == value && (choice.sources & ModSourceMic) != 0;
-        });
-    };
-    if (!mic) {
-        if (m_dataOffModInput >= 0 && m_dataOffModInput != mod->networkOnlyValue) {
-            m_dataOffModRestore = m_dataOffModInput;
-        }
-        writeDataOffModInput(mod->networkOnlyValue);
-    } else if (!hasMic(m_dataOffModInput)) {
-        // MIC+ACC or MIC+USB, where the operator had it before.
-        const int before = m_dataOffModRestore.value_or(mod->micValue);
-        writeDataOffModInput(hasMic(before) ? static_cast<std::uint8_t>(before) : mod->micValue);
-    }
-    return ReceiveDispatch::Dispatched;
 }
 
 void IcomCivBackend::publishPhoneModulationLevel()
@@ -4714,7 +4628,6 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
         }
         if (item == mod->dataOffInputItem) {
             m_dataOffModInput = frame.data[2];
-            publishMicSelection();
         } else if (item == mod->dataInputItem) {
             m_dataModInput = frame.data[2];
         } else {
@@ -6686,7 +6599,6 @@ ReceiveDispatch IcomCivBackend::requestTransmitControl(const TransmitControlRequ
         }
         setTunePower(std::get<int>(request.value)); break;
     case Field::MicGain: setMicGain(std::get<int>(request.value)); break;
-    case Field::MicInput: return selectMicInput(std::get<QString>(request.value));
     case Field::CwPitch:
         if (!caps.receiveCwPitchControl) { return ReceiveDispatch::Unsupported; }
         setCwPitch(std::get<int>(request.value));
@@ -6724,7 +6636,7 @@ ReceiveDispatch IcomCivBackend::requestTransmitControl(const TransmitControlRequ
         const MonitorSetting setting = std::get<MonitorSetting>(request.value);
         setTxMonitor(setting.enabled, setting.level); break;
     }
-    case Field::TuneMode: case Field::MicAccessory:
+    case Field::TuneMode: case Field::MicInput: case Field::MicAccessory:
     case Field::Dax: case Field::MicBoost: case Field::MicBias:
     case Field::AmCarrier: case Field::ExpanderEnabled: case Field::ExpanderLevel:
     case Field::CwDelay: case Field::CwSidetone: case Field::CwIambic:
@@ -9129,7 +9041,6 @@ void IcomCivBackend::invokeExtension(const QString& ns, const QString& verb, qui
     }
     if (verb == QLatin1String("audio.pc.state")) {
         m_pcAudioEnabled = arg.toBool();
-        publishMicSelection();
         checkModInput();
         if (requestId != 0) {
             emit extensionResult(requestId, true);
@@ -9153,11 +9064,12 @@ void IcomCivBackend::invokeExtension(const QString& ns, const QString& verb, qui
             m_dataOffModRestore = m_dataOffModInput;
         }
         m_pcAudioEnabled = on;
-        // With the radio's own microphone chosen, PC Audio is for listening only.
-        const bool network = on && !radioMicWanted();
-        writeDataOffModInput(static_cast<std::uint8_t>(
-            network ? mod->networkOnlyValue
-                    : m_dataOffModRestore.value_or(mod->micValue)));
+        const auto value = static_cast<std::uint8_t>(
+            on ? mod->networkOnlyValue
+               : m_dataOffModRestore.value_or(mod->micValue));
+        sendUserCommand(cmdWriteSetting(
+            m_session ? m_session->civAddress() : m_model->civAddress,
+            mod->dataOffInputItem, value));
         if (requestId != 0) {
             emit extensionResult(requestId, true);
         }

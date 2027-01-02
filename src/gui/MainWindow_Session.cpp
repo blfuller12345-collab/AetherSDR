@@ -2069,10 +2069,7 @@ void MainWindow::wireRadioModel()
                 && txCaptureStartOnMicSelection(m_radioModel.isConnected(),
                                                 m_radioModel.backendCapabilities(),
                                                 selectionChanged,
-                                                m_audio->hasAnyTxStream(),
-                                                AppSettings::instance()
-                                                    .value("PcAudioEnabled", "True")
-                                                    .toString() == "True")) {
+                                                m_audio->hasAnyTxStream())) {
                 audioStartTx(m_radioModel.radioAddress(), 4991);
             }
         } else if (!radeV2NeedsMicCapture()) {
@@ -3998,12 +3995,9 @@ void MainWindow::applyTxAudioCapabilities(bool connected, const RadioCapabilitie
     }
     const TxCoordinator::Context microphone = connected
         ? m_radioModel.captureTxMedia(m_microphoneTxProducer) : TxCoordinator::Context{};
-    // The computer's microphone stays closed while the radio's own is selected.
-    const bool captureWanted = pcAudioEnabled
-        && !caps.radioMicReplacesSeamAudio(m_radioModel.transmitModel().micSelection());
-    QMetaObject::invokeMethod(audio, [audio, connected, caps, captureWanted, address, microphone] {
+    QMetaObject::invokeMethod(audio, [audio, connected, caps, pcAudioEnabled, address, microphone] {
         audio->setMicrophoneContext(microphone);
-        audio->applyBackendAudioCapabilities(connected, caps, captureWanted, address);
+        audio->applyBackendAudioCapabilities(connected, caps, pcAudioEnabled, address);
     });
     if (connected) {
         // Observation only: never restore a client setting into DATA OFF MOD.

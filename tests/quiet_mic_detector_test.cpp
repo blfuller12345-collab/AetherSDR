@@ -113,10 +113,6 @@ void testRouting()
           !computerMicFeedsTransmit(hl2Codec, u"MIC", false, true, false));
     check("HL2+ with PC selected", computerMicFeedsTransmit(hl2Codec, u"PC", false, true, false));
     check("Icom with PC Audio on", computerMicFeedsTransmit(icom, u"MIC", false, true, false));
-    RadioCapabilities ic9700 = icom;
-    ic9700.hasSelectableMicInputs = true;
-    check("IC-9700 with PC selected", computerMicFeedsTransmit(ic9700, u"PC", false, true, false));
-    check("IC-9700 with its own mic is not", !computerMicFeedsTransmit(ic9700, u"MIC", false, true, false));
     check("Icom with PC Audio off is not", !computerMicFeedsTransmit(icom, u"MIC", false, false, false));
     check("RADE encodes the microphone", computerMicFeedsTransmit(flex, u"MIC", true, true, false, true));
     check("receive-only is not", !computerMicFeedsTransmit(receiveOnly, u"PC", false, true, false));

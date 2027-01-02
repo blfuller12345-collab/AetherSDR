@@ -696,7 +696,7 @@ const IcomModelProfile& profileFor(const IcomModel& model) noexcept
         .features = kIc9700Evidence,
         .bands = kIc9700Bands,
         .modulation = ModulationProfile{113, 112, 114, 115, 116, 0x05, 0x00,
-                                        kIc9700ModInputs, true, true},
+                                        kIc9700ModInputs, true},
         .fmRepeater = FmRepeaterProfile{FmRepeaterDialect::Extended,
                                        kExtendedFmAccessModes,
                                        true, true, true, true, true, true,

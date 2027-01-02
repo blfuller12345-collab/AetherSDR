@@ -422,8 +422,7 @@ void PhoneCwApplet::buildPhonePanel()
                     m_model->setMicLevel(v);
                 const bool clientOwnsGain =
                     m_radeActive
-                    || (m_selectableMicInputs && m_micInputSet.isEmpty()
-                        && m_model && !m_model->hostModulation()
+                    || (m_selectableMicInputs && m_model && !m_model->hostModulation()
                         && m_model->micSelection() == QLatin1String("PC"));
                 if (clientOwnsGain)
                     emit micLevelChanged(v);
@@ -1449,12 +1448,12 @@ void PhoneCwApplet::syncPhoneFromModel()
     }
 
     // A genuine selectable PC input is Flex client audio and therefore owns
-    // PcMicGain.  On Icom/HL2, with one "PC" label or a declared input set, the backend
+    // PcMicGain.  On Icom/HL2 the single "PC" label is synthetic: the backend
     // owns and reports the level (on the HL2 its per-radio PC mic gain), so
     // adopt that radio value.
     const bool clientOwnsGain =
         m_radeActive
-        || (m_selectableMicInputs && m_micInputSet.isEmpty() && !m_model->hostModulation()
+        || (m_selectableMicInputs && !m_model->hostModulation()
             && m_model->micSelection() == QLatin1String("PC"));
     const QSignalBlocker micLevelBlocker(m_micLevelSlider);
     if (clientOwnsGain) {
