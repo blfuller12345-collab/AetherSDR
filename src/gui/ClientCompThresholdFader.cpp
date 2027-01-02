@@ -1,4 +1,5 @@
 #include "ClientCompThresholdFader.h"
+#include "TileGlass.h"
 
 #include <QEvent>
 #include <QFocusEvent>
@@ -155,9 +156,14 @@ void ClientCompThresholdFader::setThresholdDb(float db)
 
 void ClientCompThresholdFader::setInputPeakDb(float db)
 {
+    smoothInputPeak(db);
+    update();
+}
+
+void ClientCompThresholdFader::smoothInputPeak(float db)
+{
     const float alpha = (db > m_smoothedPeakDb) ? kPeakAttack : kPeakRelease;
     m_smoothedPeakDb += alpha * (db - m_smoothedPeakDb);
-    update();
 }
 
 void ClientCompThresholdFader::refreshValueLabel()
@@ -198,7 +204,10 @@ void ClientCompThresholdFader::paintEvent(QPaintEvent*)
     const int barLeft = kLabelColW + kGap + kHandleOverhang;
     const QRect barR(barLeft, stripTop, kBarW, m_stripH);
 
-    p.fillRect(barR, AetherSDR::ThemeManager::instance().color(this, "color.background.0"));
+    const bool glass = tileglass::drawWell(p, this, barR, 3.0);
+    if (!glass) {
+        p.fillRect(barR, AetherSDR::ThemeManager::instance().color(this, "color.background.0"));
+    }
 
     // Level fill — same green→amber→red gradient as the output fader so
     // the metering vocabulary is consistent across the app.
@@ -218,9 +227,11 @@ void ClientCompThresholdFader::paintEvent(QPaintEvent*)
         p.fillRect(fill, grad);
     }
 
-    p.setPen(QPen(AetherSDR::ThemeManager::instance().color(this, "color.background.1"), 1));
-    p.setBrush(Qt::NoBrush);
-    p.drawRect(barR.adjusted(0, 0, -1, -1));
+    if (!glass) {
+        p.setPen(QPen(AetherSDR::ThemeManager::instance().color(this, "color.background.1"), 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(barR.adjusted(0, 0, -1, -1));
+    }
 
     // dB scale on the left.
     QFont f = p.font();

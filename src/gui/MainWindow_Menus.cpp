@@ -42,6 +42,7 @@
 #include "SliceTroubleshootingDialog.h"
 #include "SpectrumWidget.h"
 #include "SupportDialog.h"
+#include "TerrainAnalysisWindow.h"
 #include "TitleBar.h"
 #include "UpdatesWindow.h"
 #include "MidiMappingDialog.h"
@@ -53,6 +54,7 @@
 #include "TxBandDialog.h"
 #include "TxApplet.h"
 #include "UlanziDialMapperDialog.h"
+#include "VfoFlagGlass.h"
 #include "VfoWidget.h"
 #include "WaveformsDialog.h"
 #include "WhatsNewDialog.h"
@@ -1357,7 +1359,7 @@ void MainWindow::buildMenuBar()
     auto* vfoFontGroup = new QActionGroup(vfoFontMenu);
     vfoFontGroup->setExclusive(true);
     connect(vfoFontMenu, &QMenu::aboutToShow, this, [vfoFontGroup] {
-        const int size = static_cast<int>(VfoDisplayDefaults::frequencySize());
+        const int size = static_cast<int>(VfoWidget::defaultFrequencySize());
         for (auto* action : vfoFontGroup->actions()) {
             action->setChecked(action->data().toInt() == size);
         }
@@ -1371,7 +1373,7 @@ void MainWindow::buildMenuBar()
         action->setObjectName(QStringLiteral("vfoFontSize") + QLatin1String(option.first));
         action->setCheckable(true);
         action->setData(static_cast<int>(option.second));
-        action->setChecked(option.second == VfoDisplayDefaults::frequencySize());
+        action->setChecked(option.second == VfoWidget::defaultFrequencySize());
         vfoFontGroup->addAction(action);
         connect(action, &QAction::triggered, this, [this, size = option.second] {
             VfoDisplayDefaults::setFrequencySize(size);
@@ -1380,6 +1382,47 @@ void MainWindow::buildMenuBar()
             }
         });
     }
+
+    auto* vfoStyleMenu = viewMenu->addMenu("VFO Flag Style");
+    auto* vfoStyleGroup = new QActionGroup(vfoStyleMenu);
+    vfoStyleGroup->setExclusive(true);
+    connect(vfoStyleMenu, &QMenu::aboutToShow, this, [vfoStyleGroup] {
+        const int current = static_cast<int>(VfoDisplayDefaults::flagStyle());
+        for (auto* action : vfoStyleGroup->actions()) {
+            action->setChecked(action->data().toInt() == current);
+        }
+    });
+    for (const auto& option : {
+             std::pair<const char*, VfoDisplayDefaults::FlagStyle>{
+                 "Chrome Prism", VfoDisplayDefaults::FlagStyle::ChromePrism},
+             {"Clear Obsidian", VfoDisplayDefaults::FlagStyle::ClearObsidian},
+             {"Frosted Obsidian", VfoDisplayDefaults::FlagStyle::FrostedObsidian},
+             {"Anchored Edge Glass", VfoDisplayDefaults::FlagStyle::AnchoredEdgeGlass},
+             {"Adaptive Frost", VfoDisplayDefaults::FlagStyle::AdaptiveFrost}}) {
+        auto* action = vfoStyleMenu->addAction(option.first);
+        action->setCheckable(true);
+        action->setData(static_cast<int>(option.second));
+        action->setChecked(option.second == VfoDisplayDefaults::flagStyle());
+        vfoStyleGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, style = option.second] {
+            VfoDisplayDefaults::setFlagStyle(style);
+            for (auto* vfo : findChildren<VfoWidget*>()) {
+                vfo->setFlagStyle(style);
+            }
+        });
+    }
+
+    // The styles are ways to draw the glass flag, which only some themes have.
+    const auto syncVfoStyleMenu = [vfoStyleMenu] {
+        const bool glass = vfoglass::isEnabled(nullptr);
+        vfoStyleMenu->menuAction()->setEnabled(glass);
+        const QString reason = glass ? QString() : tr("Requires the AetherSDR 2027 theme.");
+        vfoStyleMenu->menuAction()->setToolTip(reason);
+        vfoStyleMenu->menuAction()->setStatusTip(reason);
+    };
+    vfoStyleMenu->menuAction()->setObjectName(QStringLiteral("vfoFlagStyleMenu"));
+    syncVfoStyleMenu();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, vfoStyleMenu, syncVfoStyleMenu);
 
     auto* filterEdgesMenu = viewMenu->addMenu("VFO Filter Edge");
     auto* filterEdgesGroup = new QActionGroup(filterEdgesMenu);
@@ -1646,6 +1689,10 @@ void MainWindow::buildMenuBar()
         updateToolsMenuState();
     });
 
+    auto* linearityAction = toolsMenu->addAction("TX Linearity...");
+    linearityAction->setMenuRole(QAction::NoRole);
+    connect(linearityAction, &QAction::triggered, this, &MainWindow::showTxLinearityWindow);
+
     auto* cwKeyerAction = toolsMenu->addAction("CW Keyer");
     m_cwKeyerAction = cwKeyerAction;
     cwKeyerAction->setCheckable(true);
@@ -1678,6 +1725,9 @@ void MainWindow::buildMenuBar()
 
     viewMenu->removeAction(packetDecoderAction);
     toolsMenu->addAction(packetDecoderAction);
+    auto* ft8Action = toolsMenu->addAction("FT8/FT4...");
+    ft8Action->setMenuRole(QAction::NoRole);
+    connect(ft8Action, &QAction::triggered, this, &MainWindow::showFt8Window);
     auto* kiwiAction = toolsMenu->addAction("Configure KiwiSDR...");
     kiwiAction->setMenuRole(QAction::NoRole);
     connect(kiwiAction, &QAction::triggered, this, [this] {
@@ -1689,6 +1739,17 @@ void MainWindow::buildMenuBar()
     labAction->setObjectName(QStringLiteral("aetherLabAction"));
     labAction->setStatusTip(tr("Open the Stick Pro analyzer workspace; RF isolation is required"));
     connect(labAction, &QAction::triggered, this, &MainWindow::showAetherLab);
+    auto* terrainAction = toolsMenu->addAction(tr("Terrain Analysis..."));
+    terrainAction->setObjectName(QStringLiteral("terrainAnalysisAction"));
+    terrainAction->setMenuRole(QAction::NoRole);
+    terrainAction->setStatusTip(
+        tr("See how antenna height and the ground around it shape your takeoff angles"));
+    connect(terrainAction, &QAction::triggered, this, [this] {
+        if (!m_terrainAnalysisWindow) {
+            m_terrainAnalysisWindow = new TerrainAnalysisWindow(&m_radioModel, this);
+        }
+        m_terrainAnalysisWindow->showAndActivate();
+    });
 
     auto* swrScanAction = toolsMenu->addAction("Start SWR Scan...");
     m_swrScanAction = swrScanAction;
@@ -2047,10 +2108,10 @@ void MainWindow::buildMenuBar()
         logbookButton->setCursor(Qt::PointingHandCursor);
         tm.applyStyleSheet(
             logbookButton,
-            "QPushButton { background: {{color.canon.control}}; color: {{color.canon.cyan}}; "
-            "border: 1px solid {{color.canon.lineHi}}; border-radius: 4px; padding: 7px 18px; "
+            "QPushButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.cyan}}; "
+            "border: 1px solid {{color.canon.lineHi}}; border-radius: {{sizing.key.radius|4}}px; padding: 7px 18px; "
             "font-weight: bold; font-size: 12px; }"
-            "QPushButton:hover { background: {{color.canon.nested}}; color: {{color.canon.aqua}}; }"
+            "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }"
             "QPushButton:focus { border-color: {{color.canon.sparkGold}}; }");
         // The logbook is where contributors are recognised: the gold spark
         // circles the button, as it circles the award cards there.
@@ -2115,7 +2176,7 @@ void MainWindow::buildMenuBar()
         auto* okBtn = new QPushButton(QStringLiteral("OK"));
         okBtn->setDefault(true);
         tm.applyStyleSheet(okBtn,
-            "QPushButton { background: {{color.brand.gradient}}; color: {{color.canon.onAccent}}; font-weight: bold; "
+            "QPushButton { background: {{color.canon.keyLit|color.brand.gradient}}; color: {{color.canon.onAccent}}; font-weight: bold; "
             "font-size: 12px; border: 1px solid transparent; border-radius: 4px; padding: 6px 30px; }"
             "QPushButton:hover { border-color: {{color.canon.aqua}}; }"
             "QPushButton:focus { border: 2px solid {{color.canon.aqua}}; padding: 5px 29px; }");

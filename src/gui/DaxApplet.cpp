@@ -26,15 +26,15 @@ namespace {
 
 constexpr const char* kSectionStyle =
     "QWidget { background: transparent; }"
-    "QLabel { color: #8090a0; font-size: 11px; }"
-    "QPushButton { background: #1a2a3a; border: 1px solid #205070;"
-    "  border-radius: 3px; padding: 2px 8px; font-size: 11px; font-weight: bold; color: #c8d8e8; }"
-    "QPushButton:hover { background: #204060; }";
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 11px; }"
+    "QPushButton { background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}};"
+    "  border-radius: {{sizing.key.radius|3}}px; padding: 2px 8px; font-size: 11px; font-weight: bold; color: {{color.tile.keyInk|#c8d8e8}}; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }";
 
 constexpr const char* kDimLabel =
-    "QLabel { color: #8090a0; font-size: 11px; }";
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 11px; }";
 
-const QString kStatusLabel = "QLabel { color: #506070; font-size: 11px; }";
+const QString kStatusLabel = "QLabel { color: {{color.tile.off|#506070}}; font-size: 11px; }";
 
 } // namespace
 
@@ -49,7 +49,7 @@ DaxApplet::~DaxApplet() = default;
 
 void DaxApplet::buildUI()
 {
-    setStyleSheet(kSectionStyle);
+    ThemeManager::instance().applyStyleSheet(this, kSectionStyle);
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -69,7 +69,7 @@ void DaxApplet::buildUI()
     winNote->setObjectName(QStringLiteral("daxWindowsNote"));
     winNote->setAccessibleName(tr("DAX driver not shipped on Windows"));
     winNote->setWordWrap(true);
-    winNote->setStyleSheet(
+    ThemeManager::instance().applyStyleSheet(winNote,
         "QLabel { color: #d0a040; font-size: 11px; padding: 4px 6px; }");
     outer->addWidget(winNote);
 #else
@@ -82,19 +82,23 @@ void DaxApplet::buildUI()
         row->setContentsMargins(4, 1, 4, 1);
         row->setSpacing(4);
         auto* chLabel = new QLabel(QString("DAX %1:").arg(i + 1));
-        chLabel->setStyleSheet(kDimLabel);
+        ThemeManager::instance().applyStyleSheet(chLabel, kDimLabel);
         chLabel->setFixedWidth(40);
         row->addWidget(chLabel);
 
         m_daxRxStatus[i] = new QLabel(QStringLiteral("\u2014"));
         m_daxRxStatus[i]->setObjectName(QStringLiteral("daxRxStatus%1").arg(i+1));
-        m_daxRxStatus[i]->setStyleSheet(kStatusLabel);
+        ThemeManager::instance().applyStyleSheet(m_daxRxStatus[i], kStatusLabel);
         m_daxRxStatus[i]->setFixedWidth(40);
         m_daxRxStatus[i]->setTextFormat(Qt::RichText);  // slice letter may be HTML (#2606)
         row->addWidget(m_daxRxStatus[i]);
 
         m_daxRxMeter[i] = new MeterSlider;
         m_daxRxMeter[i]->setAccessibleName(tr("DAX RX %1 gain").arg(i + 1));
+        // Same scale and wording as the TCI applet's RX meters (#8346).
+        m_daxRxMeter[i]->setAccessibleDescription(tr("Receive attenuation from 0 to 100 percent; meter shows output from -60 to 0 dBFS RMS"));
+        m_daxRxMeter[i]->setToolTip(tr("RX gain: 0-100% (100% is unity)\nMeter: -60 to 0 dBFS RMS"));
+        m_daxRxMeter[i]->setLogarithmicLevelEnabled(true);
         {
             auto key = QStringLiteral("DaxRxGain%1").arg(i + 1);
             float saved = settings.value(key, "0.5").toString().toFloat();
@@ -120,12 +124,12 @@ void DaxApplet::buildUI()
     txRow->setContentsMargins(4, 1, 4, 1);
     txRow->setSpacing(4);
     auto* txLabel = new QLabel("TX:");
-    txLabel->setStyleSheet(kDimLabel);
+    ThemeManager::instance().applyStyleSheet(txLabel, kDimLabel);
     txLabel->setFixedWidth(40);
     txRow->addWidget(txLabel);
 
     m_daxTxStatus = new QLabel(QStringLiteral("\u2014"));
-    m_daxTxStatus->setStyleSheet(kStatusLabel);
+    ThemeManager::instance().applyStyleSheet(m_daxTxStatus, kStatusLabel);
     m_daxTxStatus->setFixedWidth(40);
     m_daxTxStatus->setTextFormat(Qt::RichText);  // slice letter may be HTML (#2606)
     txRow->addWidget(m_daxTxStatus);
@@ -186,13 +190,13 @@ void DaxApplet::buildBridgeUI(QVBoxLayout* outer)
     m_daxEnable->setFixedSize(96, 22);
     ThemeManager::instance().applyStyleSheet(m_daxEnable, QStringLiteral(
         "QPushButton { background: {{color.canon.control}};"
-        " border: 1px solid {{color.canon.lineHi}}; border-radius: 3px;"
+        " border: 1px solid {{color.canon.lineHi}}; border-radius: {{sizing.key.radius|3}}px;"
         " color: {{color.canon.inkSoft}}; font-size: 11px; font-weight: bold; padding: 2px 4px; }"
         "QPushButton:hover { background: {{color.canon.nested}}; }"
-        "QPushButton:checked { background: {{color.toggle.success.background.checked}};"
-        " color: {{color.toggle.success.foreground.checked}};"
-        " border-color: {{color.toggle.success.border.checked}}; }"
-        "QPushButton:disabled { color: {{color.control.unavailable}}; }"));
+        "QPushButton:checked { background: {{color.key.on|color.toggle.success.background.checked}};"
+        " color: {{color.key.onInk|color.toggle.success.foreground.checked}};"
+        " border-color: {{color.key.onEdge|color.toggle.success.border.checked}}; }"
+        "QPushButton:disabled { color: {{color.tile.off|color.control.unavailable}}; }"));
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     const bool autoStart = AppSettings::instance().value("AutoStartDAX", "False").toString() == "True";
     setDaxEnabled(autoStart);
@@ -235,14 +239,14 @@ void DaxApplet::buildOwnershipUI(QVBoxLayout* outer)
         " border: 1px solid {{color.canon.line}}; }"
         "QLabel { color: {{color.canon.inkSoft}}; font-size: 11px; }"
         "QPushButton { background: {{color.canon.control}};"
-        " border: 1px solid {{color.canon.lineHi}}; border-radius: 3px;"
+        " border: 1px solid {{color.canon.lineHi}}; border-radius: {{sizing.key.radius|3}}px;"
         " padding: 2px 4px; font-size: 11px; font-weight: bold;"
         " color: {{color.canon.inkSoft}}; }"
         "QPushButton:hover { background: {{color.canon.nested}}; }"
         "QPushButton:checked { background: {{color.toggle.accent.background.checked}};"
         " color: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }"
         "QPushButton:focus { border: 1px solid {{color.canon.aqua}}; }"
-        "QPushButton:disabled { color: {{color.control.unavailable}};"
+        "QPushButton:disabled { color: {{color.tile.off|color.control.unavailable}};"
         " border-color: {{color.canon.line}}; }"));
     auto* row = new QHBoxLayout;
     row->addWidget(new QLabel(tr("TX stream:"), section));
@@ -494,12 +498,7 @@ void DaxApplet::setDaxRxLevel(int channel, float rms)
     if (channel < 1 || channel > kChannels || !m_daxRxMeter[channel - 1]) {
         return;  // no hosted-device controls on Windows
     }
-    // Exponential smoothing: fast attack (α=0.4), slow decay (α=0.08)
-    static float smoothed[kChannels]{};
-    float& s = smoothed[channel - 1];
-    float alpha = (rms > s) ? 0.4f : 0.08f;
-    s = alpha * rms + (1.0f - alpha) * s;
-    m_daxRxMeter[channel - 1]->setLevel(std::clamp(s * 2.0f, 0.0f, 1.0f));
+    m_daxRxMeter[channel - 1]->setLevel(rms);
 }
 
 void DaxApplet::setDaxTxLevel(float rms)

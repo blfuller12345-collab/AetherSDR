@@ -13,6 +13,9 @@
 #include "core/RadeV2Controller.h"
 #endif
 #include "models/CquamModel.h"
+#include "models/OnAirMonitor.h"
+#include "models/RecordingSender.h"
+#include "models/TxLinearityModel.h"
 #include <utility>
 #include "core/AppActivity.h"
 #include "core/backends/AutoRfGainControl.h"
@@ -27,6 +30,7 @@
 
 #include "models/Ctr2ProxyModel.h"
 #include "models/CwDecodeSettings.h"
+#include "core/TxVoiceModeGate.h"
 #include "core/TxOffDelaySettings.h"
 #include "RttyDecodeSettings.h"
 #include "DisplaySettings.h"
@@ -35,13 +39,15 @@
 #include "MqttSettingsDialog.h"
 #include "core/MqttAntennaAlias.h"
 #include "core/MqttRadioState.h"
-#include "core/MqttSettings.h"
 #endif
+#include "core/MqttRotorHeading.h"
+#include "core/MqttSettings.h"
 #include "ConnectionPanel.h"
 #include "Theme.h"
 #include "ClientDisconnectDialog.h"
 #include "ConnectedStationsDialog.h"
 #include "TitleBar.h"
+#include "CanonStatusBar.h"
 #include "containers/ContainerTitleBar.h"
 #include "UpdatesWindow.h"
 #include "core/BundledRuntime.h"
@@ -84,6 +90,8 @@
 #include "VfoWidget.h"
 #include "AppletPanel.h"
 #include "DemoApplet.h"
+#include "GreenHeronApplet.h"
+#include "models/GreenHeronModel.h"
 #include "LpMeterApplet.h"
 #include "containers/ContainerManager.h"
 #include "RxApplet.h"
@@ -109,6 +117,8 @@
 #include "ClientPuduApplet.h"
 #include "ClientPuduEditor.h"
 #include "ClientReverbApplet.h"
+#include "ClientCfcApplet.h"
+#include "ClientMultibandApplet.h"
 #include "AetherialAudioStrip.h"
 #include "StripFinalOutputPanel.h"
 #include "ClientChainApplet.h"
@@ -150,6 +160,7 @@
 #include "FreeDvReporterDialog.h"
 #endif
 #include "Ax25HfPacketDecodeDialog.h"
+#include "Ft8Window.h"
 #include "PskReporterMapDialog.h"
 #include "FlexControlDialog.h"
 #include "CwxPanel.h"
@@ -198,6 +209,10 @@
 #include "core/UlanziDialBackend.h"
 #include "UlanziDialMapperDialog.h"
 #include "AetherRxDialog.h"
+#include "StripAgcPanel.h"
+#include "core/AetherAgcController.h"
+#include "models/DiversityModel.h"
+#include "StripDiversityPanel.h"
 #include "core/TxKeyingMarker.h"
 #include "ModeFilterPresets.h"
 #include "StripEqPanel.h"
@@ -205,6 +220,9 @@
 #include "WaveformsDialog.h"
 #include "ClientRxDspApplet.h"
 #include "DspParamPopup.h"
+#include "GlassGround.h"
+#include "RoundedMenu.h"
+#include "TileGlass.h"
 #include "GuardedSlider.h"
 #include "MeterSlider.h"
 #include "FramelessResizer.h"
@@ -361,13 +379,15 @@ constexpr int kStationFontPx = 21;
 // stylesheet is only re-applied when it actually changes.
 constexpr char kStationFontPxProperty[] = "aetherStationFontPx";
 
-QString statusBarStationLabelStyle(int fontPx)
+QString statusBarStationLabelStyle(int fontPx, bool glass)
 {
     return QStringLiteral(
         "QLabel { color: {{color.text.primary}}; font-size: %1px; "
-        "background: {{color.background.0}}; "
-        "border: 1px solid rgba(255,255,255,128); padding: 2px 12px; }")
-        .arg(fontPx);
+        "background: {{color.tile.key|color.background.0}}; "
+        "border: 1px solid {{color.tile.keyEdge|#80ffffff}}; "
+        "border-radius: %2px; padding: 2px 12px; }")
+        .arg(fontPx)
+        .arg(glass ? 6 : 0);
 }
 
 // Floor for the shrink below. Smaller than this stops reading as the station
@@ -435,7 +455,7 @@ bool setStatusBarStationText(QLabel* label, const QString& text)
     if (label->property(kStationFontPxProperty).toInt() != fontPx) {
         label->setProperty(kStationFontPxProperty, fontPx);
         AetherSDR::ThemeManager::instance().applyStyleSheet(
-            label, statusBarStationLabelStyle(fontPx));
+            label, statusBarStationLabelStyle(fontPx, tileglass::active(label)));
         changed = true;
     }
     if (label->text() != rendered) {
@@ -1102,12 +1122,16 @@ MainWindow::MainWindow(QWidget* parent)
     , m_session(m_sessions.front().get())
     , m_radioModel(m_session->radioModel())
 {
+#ifdef AETHER_ENABLE_DIGITAL_VOICE_HELPER
+    m_radioModel.enableDigitalVoiceHelper();
+#endif
     m_splitQsySettings = AetherSDR::SplitQsySettings::load();
 
     // Status bar is the only top-level shell besides the spectrum / applet
-    // rail / titlebar that the operator can directly retheme.  Declare its
-    // container here — statusBar() lazy-creates the QStatusBar on first
-    // call, so this is also the construction point.
+    // rail / titlebar that the operator can directly retheme.  Install the
+    // Canon Light painted status bar before statusBar() lazy-creates a plain one.
+    m_canonStatusBar = new CanonStatusBar(this);
+    setStatusBar(m_canonStatusBar);
     theme::setContainer(statusBar(), QStringLiteral("statusbar"));
 
     setWindowTitle(QString("AetherSDR v%1").arg(QCoreApplication::applicationVersion()));
@@ -1221,6 +1245,38 @@ MainWindow::MainWindow(QWidget* parent)
     m_audio->setRxBufferCapMs(
         AppSettings::instance().value("AudioBufferMs", "100").toInt());
     m_audio->moveToThread(m_audioThread);
+    m_aetherAgc = new AetherAgcController(m_audio, &m_radioModel, this);
+    m_aetherAgc->setSliceSource([this] { return activeSlice(); });
+    m_diversity = new DiversityModel(m_radioModel, this);
+    m_diversity->setSliceSource([this] { return activeSlice(); });
+    m_diversity->setLevelMatch({[this](bool on) { m_audio->setStereoLevelMatch(on); },
+                                [this] { m_audio->restartStereoLevelMatch(); },
+                                [this] { return double(m_audio->stereoLevelMatchLeftDb()); },
+                                [this] { return m_splitAudioApplying; }});
+    m_diversity->setLinearity(
+        [this](const QString& panId) { return m_txLinearity ? m_txLinearity->lease(panId) : nullptr; },
+        [this](const QString& panId) { return m_txLinearity ? m_txLinearity->awayFrom(panId) : std::nullopt; });
+    connect(m_diversity, &DiversityModel::changed, this, [this] {
+        const QString shown = m_diversity->isSecondShown() ? m_diversity->panId() : QString();
+        for (PanadapterModel* pan : m_radioModel.panadapters()) {
+            if (SpectrumWidget* sw = m_panStack ? m_panStack->spectrum(pan->panId()) : nullptr) {
+                sw->setShownAntenna(pan->panId() == shown ? m_diversity->antenna(true) : QString());
+            }
+        }
+    });
+    m_mqttHeading = std::make_unique<MqttRotorHeading>();
+    m_diversity->setHeadingSource([this](const QString& band) -> std::optional<double> {
+        // Switched on by the operator, so it comes before a rotator found here.
+        if (isMqttTopicEnabled(QString(kRotorHeadingTopic))) {
+            if (const auto heading = m_mqttHeading->heading(band)) { return heading; }
+        }
+        // With more than one it isn't known which of them turns these antennas.
+        const GreenHeronApplet* applet = m_appletPanel ? m_appletPanel->greenHeronApplet() : nullptr;
+        const GreenHeronModel* rotators = applet ? applet->model() : nullptr;
+        const QStringList names = rotators ? rotators->rotorNames() : QStringList{};
+        if (names.size() != 1 || !rotators->isRotorLive(names.first())) { return std::nullopt; }
+        return rotators->rotorState(names.first()).heading;
+    });
     AetherSDR::startStreamThread(m_audioThread);   // High QoS; see AppActivity.h
     const auto updateAetherDspPolicy = [this](bool) {
         updateAetherDspModePolicy();
@@ -1357,6 +1413,8 @@ MainWindow::MainWindow(QWidget* parent)
         return QString();
     });
     m_radioModel.transmitModel().setTxOffDelayMs(TxOffDelaySettings::delayMs());
+    m_radioModel.transmitModel().setVoiceTailGetter(
+        [this] { return m_audio ? m_audio->txVoiceTailMs() : 0; });
     // QUIN chip flash via signal hop — see TransmitModel::quindarActiveChanged.
     // Strip is created lazily; the lambda checks for existence each fire so
     // we don't need to re-connect when the strip pops up.
@@ -1437,6 +1495,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     buildMenuBar();
     buildUI();
+    wireTxLinearity();
     loadCenterLockSettings();
     loadViewLockSettings();
     registerShortcutActions();
@@ -1623,7 +1682,7 @@ MainWindow::MainWindow(QWidget* parent)
     // (TxVoiceProcessor::setRadioHeldFunctions; atomic, so a direct call).
     connect(&m_radioModel, &RadioModel::txRadioHeldFunctionsChanged, m_audio,
             [this](quint8 mask) { m_audio->setTxRadioHeldFunctions(mask); });
-    wireModemAudioCompletion();
+    m_session->bindTransmitAudio(*m_audio);
     wireTxAudioAuthority();
     connect(&m_radioModel.transmitModel(), &TransmitModel::moxChanged,
             m_qsoRecorder, &QsoRecorder::onMoxChanged);
@@ -1845,6 +1904,9 @@ MainWindow::MainWindow(QWidget* parent)
     connect(&m_radioModel, &RadioModel::infoChanged, this, [this]() {
         const bool autotuneLicensed = m_radioModel.cwAutotuneLicensed();
         const bool divAllowed = m_radioModel.isDiversityAllowed();
+        // Without a radio it stays as it was, so a short loss of the connection
+        // doesn't close the page.
+        if (m_rxDialog && !m_radioModel.model().isEmpty()) { m_rxDialog->setDiversityShown(divAllowed); }
         // Refresh extended-DSP (NRL/NRS/RNN/NRF) visibility here too: onSliceAdded
         // pushes it once at slice creation, but if the `model` status arrives after
         // the slice (e.g. GUIClientID session restore) that one-shot value is stale
@@ -1977,10 +2039,9 @@ MainWindow::MainWindow(QWidget* parent)
             applyMasterVolume(level);
         }
 
-        // On Icom this CLICK -- and only a click -- asks the radio to switch
-        // DATA OFF MOD: the network source while on, and whatever the operator
-        // had before we first touched it while off. DATA MOD is deliberately
-        // left alone, since digital-mode routing is independent operator state.
+        // On Icom, an explicit PC Audio click asks the radio to switch DATA OFF
+        // MOD: the network source while on, and the session's latched original
+        // value (or MIC) while off. DATA MOD is never written by PC Audio.
         //
         // Guarded on the connection for the same reason the audio calls below
         // are: with no session the write is dropped anyway, and all a
@@ -2440,6 +2501,8 @@ MainWindow::MainWindow(QWidget* parent)
     };
     connect(&m_radioModel, &RadioModel::oscillatorChanged, this, updateGpsStatus);
     connect(&m_radioModel, &RadioModel::gpsStatusChanged, this, updateGpsStatus);
+
+    wireSatellitePosition();
     updateFrequencyReferenceLabel();
 
     wireSatellitePosition();
@@ -2656,15 +2719,28 @@ MainWindow::MainWindow(QWidget* parent)
     }
 }
 
+std::shared_ptr<DaxIqChannelLease> MainWindow::autoEscLease(const QString& panId) const
+{
+    return m_diversity ? m_diversity->lease(panId) : nullptr;
+}
+
 MainWindow::~MainWindow()
 {
+    // The receive window borrows the model and the DXCC provider.
+    if (m_ft8Window) {
+        std::unique_ptr<Ft8Window> window(m_ft8Window.data());
+        window->hide();
+    }
     // Session teardown can cancel a PTT release after the audio worker exits.
     m_radioModel.transmitModel().setQuindarTone(nullptr);
+    m_radioModel.transmitModel().setVoiceTailGetter({});
 #ifdef HAVE_CW_RX_BACKENDS
     m_cwDecoder.stop();
 #endif
     ShutdownTrace destructorTrace("main_window.destructor_body");
     qApp->removeEventFilter(this);
+    // Before the path forecast model it uses, which is an older child.
+    delete m_pskReporterMapDialog.data();
 
     // The Runtime Monitor reads m_memoryHistory, m_cpuHistory and
     // m_uiTickLagMeter, which are unique_ptr members and so are gone before
@@ -2717,6 +2793,9 @@ MainWindow::~MainWindow()
         m_cwxLocalKeyer.reset();
     }
 
+    m_recordingSender.reset();
+    m_onAirMonitor.reset();
+    m_txLinearity.reset();
     m_cquam->deactivate();
 #ifdef AETHER_ENABLE_RADE_V2
     if (m_radeV2) {
@@ -2745,6 +2824,12 @@ MainWindow::~MainWindow()
         m_ax25HfPacketDecodeDialog = nullptr;
     }
 
+    // Their pages read the stages in AudioEngine, also while they hide.
+    delete m_aetherialStrip;
+    m_aetherialStrip = nullptr;
+    delete m_rxDialog.data();
+    m_rxDialog = nullptr;
+
     // ~AgcCalibrationDialog stops a running sweep, and onFinished() rewires
     // the audio source through raw TciServer and AudioEngine pointers. Both
     // are freed below, before deleteChildren() would reach the dialog.
@@ -2752,6 +2837,12 @@ MainWindow::~MainWindow()
         ShutdownTrace trace("agc_calibration.dialog.destroy");
         delete m_agcCalibrationDialog.data();
         m_agcCalibrationDialog = nullptr;
+    }
+    if (m_aetherAgc) {
+        m_aetherAgc->shutDown();
+    }
+    if (m_diversity) {
+        m_diversity->setOn(false);  // while there is a radio to give things back to
     }
 
 #ifdef HAVE_WEBSOCKETS
@@ -3005,10 +3096,6 @@ void MainWindow::preparePanadapterUiForShutdown()
         m_panStack->setShuttingDown(true);
     }
 
-    if (auto* stream = m_radioModel.panStream()) {
-        QObject::disconnect(stream, nullptr, this, nullptr);
-    }
-
     // Canvas windows first (phase 7): persist their geometry hints, flush
     // the workspace document, evict their widgets back to the stack/panel
     // — which still own them — and delete the windows explicitly (the
@@ -3062,6 +3149,7 @@ void setEditorFramelessMode(QWidget* editor, bool on)
     const bool wasVisible = editor->isVisible();
     Qt::WindowFlags flags = (editor->windowFlags() & ~Qt::WindowType_Mask) | Qt::Window;
     flags.setFlag(Qt::FramelessWindowHint, on);
+    GlassGround::prepareWindow(editor, on);
     editor->setWindowFlags(flags);
     editor->setGeometry(geom);
 
@@ -3164,6 +3252,14 @@ void MainWindow::onTxChainStageEnabledChanged(
     } else if (stage == AudioEngine::TxChainStage::Reverb) {
         if (m_appletPanel->clientReverbApplet())
             m_appletPanel->clientReverbApplet()->refreshEnableFromEngine();
+    } else if (stage == AudioEngine::TxChainStage::Cfc) {
+        if (m_appletPanel->clientCfcApplet()) {
+            m_appletPanel->clientCfcApplet()->refreshEnableFromEngine();
+        }
+    } else if (stage == AudioEngine::TxChainStage::Multiband) {
+        if (m_appletPanel->clientMultibandApplet()) {
+            m_appletPanel->clientMultibandApplet()->syncFromEngine();
+        }
     }
     // Cross-paint: nudge whichever chain widget didn't initiate the
     // change.  Engine state is the source of truth — both widgets read
@@ -3187,31 +3283,11 @@ void MainWindow::onEqCutoffsDragRequested(ClientEqApplet::Path path,
         if (audioHi != txm.txFilterHigh()) txm.setTxFilterHigh(audioHi);
         return;
     }
-    // RX: convert audio-domain Hz back to slice filter offsets based on
-    // the active slice's mode.
-    auto* s = activeSlice();
-    if (!s) return;
-    const QString mode = s->mode();
-    int lo = audioLo;
-    int hi = audioHi;
-    if (mode == "LSB" || mode == "DIGL" || mode == "FDVL") {
-        // Lower-sideband: filter offsets are negative; the audio low edge
-        // maps to the high (closest-to-zero) offset and vice versa. FDVL
-        // included since #3434 stores it canonically negative — the old
-        // pass-through sent positives that flip-flopped the overlay per
-        // drag step against the mirrored radio echo.
-        lo = -audioHi;
-        hi = -audioLo;
-    } else if (mode == "AM" || mode == "SAM" || mode == "FM"
-            || mode == "NFM" || mode == "DFM" || mode == "DSB") {
-        // Symmetric around carrier — only audio_high meaningfully
-        // controls bandwidth; audio_low is fixed at 0.
-        lo = -audioHi;
-        hi =  audioHi;
+    if (SliceModel* slice = activeSlice()) {
+        const auto edges = ModeFilters::edgesForAudioCutoffs(
+            slice->mode(), audioLo, audioHi, slice->rttyMarkRelative());
+        slice->setFilterWidth(edges.lo, edges.hi);
     }
-    // USB / DIGU / FDV / CW / RTTY / others: audio domain matches slice
-    // domain directly — pass through.
-    s->setFilterWidth(lo, hi);
 }
 
 ClientGateEditor* MainWindow::ensureClientGateEditor()
@@ -3320,6 +3396,19 @@ AetherRxDialog* MainWindow::ensureAetherRxDialog()
     m_rxDialog->activateWindow();
     if (wasFresh) {
         if (auto* w = m_rxDialog->widget()) wireAetherDspWidget(w);
+        m_rxDialog->agcPanel()->setRadio(&m_radioModel);
+        m_rxDialog->agcPanel()->setController(m_aetherAgc);
+        m_rxDialog->diversityPanel()->setModel(m_diversity);
+        m_rxDialog->setDiversityShown(m_radioModel.isDiversityAllowed());
+        // A band change can replace the active slice by one of the same number.
+        // Queued: the active slice settles after the signal.
+        const auto giveSlice = [this] {
+            if (m_rxDialog) m_rxDialog->agcPanel()->setSlice(activeSlice());
+        };
+        connect(&m_radioModel, &RadioModel::sliceAdded, m_rxDialog, giveSlice,
+                Qt::QueuedConnection);
+        connect(&m_radioModel, &RadioModel::sliceRemoved, m_rxDialog, giveSlice,
+                Qt::QueuedConnection);
         // The EQ page's width buttons: turn a labelled width into the passband
         // that width means in this mode, through the same rule the VFO's filter
         // grid uses, and send it to the slice.
@@ -3339,7 +3428,7 @@ AetherRxDialog* MainWindow::ensureAetherRxDialog()
             if (!s) return;
             const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
                 s->mode(), widthHz,
-                {s->diguOffset(), s->diglOffset(), s->rttyShift()});
+                {s->diguOffset(), s->diglOffset(), s->rttyShift(), s->rttyCarrierLowCutHz()});
             s->setFilterWidth(edges.lo, edges.hi);
         });
         // REC / PLAY: the same routing as the VFO flag's record and play
@@ -3653,7 +3742,7 @@ RadioSetupDialog* MainWindow::openRadioSetupPage(const QString& page)
                                     m_kiwiSdrManager, &m_acomConn, &m_speConn,
                                     &m_vkampConn, &m_lpMeterConn, &m_kpa1500Conn, &m_kpa500Conn,
                                     this, &m_kat500Model, &m_kxpa100Model, &m_rfkitConn,
-                                    &m_trioModel, &m_lp500Conn);
+                                    &m_trioModel, &m_lp500Conn, &m_passiveAmpModel);
     });
     if (wasFresh && m_radioSetupDialog)
         wireRadioSetupDialogSignals(m_radioSetupDialog, prevComp);
@@ -4470,6 +4559,8 @@ void MainWindow::closeEvent(QCloseEvent* event)
     // the event loop is still live instead of relying on member destruction.
     m_lpMeterConn.disconnect();
     m_lp500Conn.disconnect();
+    // The ACOM may also sit behind a shared ser2net proxy (#8300).
+    m_acomConn.disconnect();
     // The CTR2 proxy's sockets likewise close while the event loop is live.
     if (m_ctr2ProxyModel) {
         m_ctr2ProxyModel->stop();
@@ -4971,7 +5062,9 @@ void MainWindow::showAgcCalibrationDialog(int sliceId)
     // Provide the measured RF noise floor for the slice's pan (quiet-spot guard).
     AgcCalibrationDialog::NoiseFloorFn floorFn = [this](SliceModel* s) -> float {
         SpectrumWidget* sw = s ? spectrumForSlice(s) : nullptr;
-        return sw ? sw->noiseFloorDbm() : std::numeric_limits<float>::quiet_NaN();
+        // While the picture is another antenna's, so is its floor.
+        return sw && sw->shownAntenna().isEmpty() ? sw->noiseFloorDbm()
+                                                  : std::numeric_limits<float>::quiet_NaN();
     };
     // A canon dialog, so not showOrRaisePersistent(): that applies View →
     // Frameless Window, which a CanonWindow does not follow.
@@ -5838,6 +5931,7 @@ void MainWindow::buildUI()
 
     // CWX panel — left of spectrum, hidden by default
     m_cwxPanel = new CwxPanel(m_radioModel, splitter);
+    new GlassGround(m_cwxPanel, nullptr, nullptr);
     m_cwxPanel->setTxControllerProvider([this] { return m_radioModel.localTxController(); });
     // Provide state probes so CWX can guard its F1-F12 / ESC app-wide
     // shortcuts on the TX slice's mode + transmit state.  CWX keys the TX
@@ -5873,6 +5967,10 @@ void MainWindow::buildUI()
         return transfer && transfer->isBusy();
     });
     m_dvkPanel = new DvkPanel(m_voiceKeyer->bound(), splitter);
+    connect(m_dvkPanel, &DvkPanel::stopSendingRequested, this, [this] {
+        if (m_recordingSender) { m_recordingSender->stop(); }
+    });
+    new GlassGround(m_dvkPanel, nullptr, nullptr);
     splitter->addWidget(m_dvkPanel);
     connect(m_dvkPanel, &DvkPanel::settingsRequested, this, [this] {
         showVoiceKeyerSourceMenu(m_dvkPanel->settingsMenuAnchor());
@@ -5949,7 +6047,7 @@ void MainWindow::buildUI()
         entry.filterHigh = slice->filterHigh();
         entry.rxAntenna = slice->rxAntenna();
         entry.txAntenna = slice->txAntenna();
-        entry.agcMode = slice->agcMode();
+        entry.agcMode = slice->agcModeToKeep();
         entry.agcThreshold = slice->agcThreshold();
         entry.audioGain = static_cast<int>(slice->audioGain());
         entry.nbOn = slice->nbOn();
@@ -6112,7 +6210,7 @@ void MainWindow::buildUI()
         entry.filterHigh = slice->filterHigh();
         entry.rxAntenna = slice->rxAntenna();
         entry.txAntenna = slice->txAntenna();
-        entry.agcMode = slice->agcMode();
+        entry.agcMode = slice->agcModeToKeep();
         entry.agcThreshold = slice->agcThreshold();
         entry.audioGain = static_cast<int>(slice->audioGain());
         entry.nbOn = slice->nbOn();
@@ -6200,8 +6298,11 @@ void MainWindow::buildUI()
     m_sizeGrip->raise();
     m_sizeGrip->setVisible(
         AppSettings::instance().value("FramelessWindow", "True").toString() == "True");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(statusBar(), "QStatusBar { background: {{color.background.0}}; border-top: 1px solid {{color.background.1}}; }"
+    AetherSDR::ThemeManager::instance().applyStyleSheet(
+        statusBar(),
+        "QStatusBar { background: transparent; border: none; }"
         "QStatusBar::item { border: none; }"
+        "QWidget#statusBarContainer, QWidget#statusBarContainer > QWidget { background: transparent; }"
         "QLabel { background: transparent; }");
 
     const QString valStyle  = "QLabel { color: #8aa8c0; font-size: 21px; }";
@@ -6224,6 +6325,7 @@ void MainWindow::buildUI()
     // Use a container with HBoxLayout for 3-section layout:
     // [left items] → stretch → [STATION centered] → stretch → [right items]
     m_statusBarContainer = new QWidget(this);
+    m_statusBarContainer->setObjectName(QStringLiteral("statusBarContainer"));
     auto* statusRow = new QHBoxLayout(m_statusBarContainer);
     QHBoxLayout* hbox = initStatusBarRow(statusRow);
 
@@ -6252,32 +6354,6 @@ void MainWindow::buildUI()
     // +PAN icon: jagged FFT-spectrum trace with multiple sharp peaks
     // (matching the SSDR visual language) plus a "+" overlay.
     {
-        QPixmap pm(36, 28);
-        pm.fill(Qt::transparent);
-        QPainter pp(&pm);
-        pp.setRenderHint(QPainter::Antialiasing);
-
-        const QColor stroke(255, 255, 255, 210);
-
-        // Polyline: noise floor at y=22, multiple peaks of varying height,
-        // with extra detail between peaks for the "real FFT" texture.
-        pp.setPen(QPen(stroke, 1.6));
-        const QPointF pts[] = {
-            { 0, 22}, { 1, 21}, { 2, 22}, { 3, 19}, { 4, 22},   // floor + small peak
-            { 5, 21}, { 6, 18}, { 7, 12}, { 8, 17}, { 9, 22},   // tall peak
-            {10, 21}, {11, 22}, {12, 16}, {13, 22},             // medium peak
-            {14, 21}, {15, 19}, {16, 22},                       // ripple
-            {17, 20}, {18, 12}, {19,  4}, {20, 11}, {21, 21},   // tallest peak
-            {22, 22}, {23, 21}, {24, 17}, {25, 22},             // medium peak
-            {26, 21}, {27, 22}, {28, 18}, {29, 22}, {30, 22}    // small peak + floor
-        };
-        pp.drawPolyline(pts, sizeof(pts) / sizeof(pts[0]));
-
-        // "+" sign in upper-right.
-        pp.setPen(QPen(stroke, 2.2));
-        pp.drawLine(30, 4, 30, 14);   // vertical
-        pp.drawLine(25, 9, 35, 9);    // horizontal
-        pp.end();
         // Band stack toggle: 3 vertically stacked circles
         {
             m_bandStackIndicator = new QLabel;
@@ -6295,7 +6371,19 @@ void MainWindow::buildUI()
         auto* addPanBtn = new QLabel;
         addPanBtn->setObjectName("addPanadapterButton");
         addPanBtn->setAccessibleName("Add Panadapter");
-        addPanBtn->setPixmap(pm);
+        auto updateAddPanIcon = [addPanBtn] {
+            QColor stroke = AetherSDR::ThemeManager::instance().color(
+                addPanBtn, QStringLiteral("color.text.primary"));
+            if (!stroke.isValid()) {
+                stroke = QColor(255, 255, 255);
+            }
+            stroke.setAlpha(225);
+            addPanBtn->setPixmap(buildAddPanadapterPixmap(stroke));
+        };
+        updateAddPanIcon();
+        connect(&AetherSDR::ThemeManager::instance(),
+                &AetherSDR::ThemeManager::themeChanged,
+                addPanBtn, updateAddPanIcon);
         addPanBtn->setCursor(Qt::PointingHandCursor);
         addPanBtn->setToolTip("Add Panadapter");
         addPanBtn->installEventFilter(this);
@@ -6447,8 +6535,13 @@ void MainWindow::buildUI()
     hbox->addStretch(1);
 
     m_stationNickLabel = new QLabel("N0CALL");
+    theme::setContainer(m_stationNickLabel, QStringLiteral("applet/station"));
     AetherSDR::ThemeManager::instance().applyStyleSheet(
-        m_stationNickLabel, statusBarStationLabelStyle(kStationFontPx));
+        m_stationNickLabel, statusBarStationLabelStyle(kStationFontPx, tileglass::active(m_stationNickLabel)));
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, m_stationNickLabel, [label = m_stationNickLabel] {
+        ThemeManager::instance().applyStyleSheet(label, statusBarStationLabelStyle(
+            label->property(kStationFontPxProperty).toInt(), tileglass::active(label)));
+    });
     m_stationNickLabel->setProperty(kStationFontPxProperty, kStationFontPx);
     m_stationNickLabel->setAlignment(Qt::AlignCenter);
     m_stationNickLabel->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);
@@ -6458,6 +6551,9 @@ void MainWindow::buildUI()
     m_stationNickLabel->installEventFilter(this);
     hbox->addWidget(m_stationNickLabel);
     m_stationLabel = m_stationNickLabel;  // alias for existing references
+    if (m_canonStatusBar) {
+        m_canonStatusBar->setSpotlightAnchor(m_stationNickLabel);
+    }
 
     hbox->addStretch(1);
 
@@ -7496,15 +7592,6 @@ void MainWindow::onConnectionStateChanged(bool connected)
 #endif
         audioStopRx();
         audioStopTx();
-        // Clear the cached DAX-TX stream id on connection loss. RadioModel already
-        // resets its own dax_tx state on disconnect, but AudioEngine::m_txStreamId
-        // was left holding the OLD id — so after a reconnect the AX.25 modem's
-        // "create the stream only if txStreamId()==0" guard saw a stale non-zero
-        // id, skipped ensureDaxTxStream(), and pumped modem audio to a dead stream
-        // (bare carrier, no modulation). Resetting it here makes the next transmit
-        // re-create the DAX-TX stream on the new connection.
-        if (m_audio)
-            m_audio->setTxStreamId(0);
 
         for (auto it = m_panDisplayStatusConnections.cbegin();
              it != m_panDisplayStatusConnections.cend(); ++it) {
@@ -7904,12 +7991,6 @@ void MainWindow::wireBackendSeam(IRadioBackend* backend)
         }, Qt::QueuedConnection);
     }
 
-    // Demo ANF / NB / VFO / mode forwarding: no longer wired here. Both ends
-    // are SimBackend's own objects (its synthetic RadioConnection back into
-    // itself), so the wiring moved into SimBackend's constructor where the
-    // pair lives and dies together (M0, #5263) — this site used to rewire it
-    // per backend swap behind a dynamic_cast.
-
     // Spectrum seam (RFC #4288 Route A) is not rendered here:
     // RadioModel::onBackendSpectrumFrame re-emits it on the neutral panFeed path
     // that wireDiscovery() renders, which also feeds the adaptive RX filter and
@@ -8057,8 +8138,8 @@ bool MainWindow::activateMemorySpot(int memoryIndex, const QString& preferredPan
             m_bandSettings.setCurrentBand(memoryBand);
         } else if (memoryBand != currentBand || m_radioModel.panBandDeferred(slicePanId)) {
             const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
-            const auto stackKeyResult =
-                XvtrPolicy::resolveBandStackKey(memoryBand, xvtrs, m_radioModel.capabilities());
+            const auto stackKeyResult = XvtrPolicy::resolveBandStackKey(
+                memoryBand, xvtrs, m_radioModel.capabilities(), memoryFreqMhz);
             if (stackKeyResult.isSupported()) {
                 qCDebug(lcProtocol).noquote().nospace()
                     << "MainWindow: memory recall preselecting band stack memory="
@@ -8515,9 +8596,8 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         }
     }
 
-    // The 8-band graphic EQ is shown on every family: ClientEq implements it
-    // via wireHostModulatedVoiceChain() for backends without a Flex command
-    // plane, and applyGraphicEqToClientEq() excludes Flex so only one applies.
+    // Each graphic EQ path runs on the radio if it owns that path, or in
+    // ClientEq otherwise. The applet is available on every family.
     if (m_appletPanel) {
         m_appletPanel->setHardwareEqVisible(true);
     }
@@ -8873,8 +8953,9 @@ void MainWindow::pushRxFilterCutoffsToEq()
     // AetherRX's own EQ page draws the same edges, and carries the width row
     // beneath its toolbar -- so it gets the ladder for the mode as well.
     if (m_rxDialog && m_rxDialog->eqPanel()) {
+        m_rxDialog->agcPanel()->setSlice(activeSlice());
         StripEqPanel* eq = m_rxDialog->eqPanel();
-        eq->setRxFilterCutoffs(audioLow, audioHigh);
+        m_rxDialog->setFilterEdges(audioLow, audioHigh);
         if (auto* s = activeSlice()) {
             const std::optional<ReceiveFilterControl> control = m_radioModel.isConnected()
                 ? m_radioModel.backendCapabilities().receiveFilterControl : std::nullopt;
@@ -8979,7 +9060,7 @@ void MainWindow::pushSliceFrequencyToOverlays(SliceModel* slice, double mhz)
             s->ritOn(), s->ritFreq(),
             s->xitOn(), s->xitFreq(),
             s->diversity(), s->isDiversityParent(),
-            s->isDiversityChild(), s->diversityIndex());
+            s->isDiversityChild(), s->diversityIndex(), s->rttyMarkRelative());
     };
 
     pushOne(slice);
@@ -9011,7 +9092,7 @@ MainWindow::BandStackPreselectResult MainWindow::preselectBandStackForTune(
     const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
     const RadioCapabilities backendCaps = m_radioModel.backendCapabilities();
     const auto admissibility =
-        XvtrPolicy::evaluateBandTune(m_radioModel.usesFlexCommandPlane(), targetBand, mhz,
+        XvtrPolicy::evaluateBandTune(backendCaps.radioBandStack.has_value(), targetBand, mhz,
                                      backendCaps.tuningMinHz, backendCaps.tuningMaxHz,
                                      xvtrs, m_radioModel.capabilities());
     if (!admissibility.supported) {
@@ -9473,7 +9554,7 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
                 sl->mode(), sl->rttyMark(), sl->rttyShift(),
                 sl->ritOn(), sl->ritFreq(), sl->xitOn(), sl->xitFreq(),
                 sl->diversity(), sl->isDiversityParent(),
-                sl->isDiversityChild(), sl->diversityIndex());
+                sl->isDiversityChild(), sl->diversityIndex(), sl->rttyMarkRelative());
     }
 
     // QSO recorder: track active slice for frequency/mode metadata (#1297)
@@ -9729,14 +9810,14 @@ void MainWindow::feedMiniPanFromPanFrame(const PanadapterModel* pan,
 void MainWindow::updateFilterLimitsForMode(const QString& mode)
 {
     int minHz, maxHz;
-    if (mode == "LSB" || mode == "DIGL" || mode == "CWL") {
+    if (isWideFmMode(mode)) {
+        minHz = -100000; maxHz = 100000;
+    } else if (mode == "LSB" || mode == "DIGL" || mode == "CWL") {
         minHz = -12000; maxHz = 0;
-    } else if (mode == "AM" || mode == "SAM" || mode == "DSB") {
-        minHz = -12000; maxHz = 12000;
-    } else if (mode == "FM" || mode == "NFM" || mode == "DFM") {
+    } else if (isCarrierStraddlingMode(mode) || isCwMode(mode) || isRttyMode(mode)) {
         minHz = -12000; maxHz = 12000;
     } else {
-        // USB, DIGU, CW, RTTY, etc.
+        // USB, DIGU, etc.
         minHz = 0; maxHz = 12000;
     }
     if (auto* s = spectrum()) {
@@ -9756,7 +9837,7 @@ void MainWindow::pushSliceOverlay(SliceModel* s)
         s->mode(), s->rttyMark(), s->rttyShift(),
         s->ritOn(), s->ritFreq(), s->xitOn(), s->xitFreq(),
         s->diversity(), s->isDiversityParent(),
-        s->isDiversityChild(), s->diversityIndex());
+        s->isDiversityChild(), s->diversityIndex(), s->rttyMarkRelative());
     sw->setSliceOverlayInCapture(s->sliceId(), s->inCapture());
 }
 
@@ -10014,6 +10095,8 @@ void MainWindow::routeCwDecoderOutput()
 {
     if (m_cwAudio) { m_cwAudio->setSlice(activeSlice()); }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(activeSlice()); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(activeSlice()); }
+    if (m_ft8Window) { m_ft8Window->refreshSlice(); }
     applyTuningIndicator();
     // Determine which applet should receive CW decoder output:
     // the pan that owns the active audio slice (whose audio feeds the decoder).
@@ -10183,6 +10266,7 @@ void MainWindow::refreshCwDecodeState()
         m_cwAudio->setEnabled(shouldRunRx);
     }
     if (m_tuningIndicator) { m_tuningIndicator->setSlice(s); }
+    if (m_ft8Receive) { m_ft8Receive->setSlice(s); }
     if (shouldRunRx && !m_cwDecoder.isRunning())
         m_cwDecoder.start();
     else if (!shouldRunRx && m_cwDecoder.isRunning())
@@ -10703,11 +10787,6 @@ void MainWindow::setFramelessWindow(bool on)
     setEditorFramelessMode(m_clientGateEditor, on);
     setEditorFramelessMode(m_clientTubeEditor, on);
     setEditorFramelessMode(m_clientPuduEditor, on);
-    for (auto* widget : QApplication::topLevelWidgets()) {
-        if (widget && widget->objectName() == "quindarToneEditor") {
-            setDialogFramelessMode(qobject_cast<QDialog*>(widget), on);
-        }
-    }
 }
 
 void MainWindow::toggleAetherialStrip()
@@ -10730,37 +10809,41 @@ void MainWindow::toggleAetherialStrip()
                 this, &MainWindow::onEqCutoffsDragRequested);
         // A stage the HL2's own modulator runs shows as "In use by the radio".
         syncTxProcOwners();
+        connect(m_aetherialStrip, &AetherialAudioStrip::radioProcessorOffRequested, this, [this] {
+            if (m_radioModel.isConnected()) {
+                m_radioModel.transmitModel().setSpeechProcessorEnable(false);
+            }
+        });
         // Stage bypass via the strip's chain tiles → same handler the
         // docked Chain applet's signal connects to, so both chain
         // widgets repaint and the matching applet refreshes.
         connect(m_aetherialStrip, &AetherialAudioStrip::stageEnabledChanged,
                 this, &MainWindow::onTxChainStageEnabledChanged);
 
-        // PUDU monitor record / play — same toggle logic as the docked
-        // ClientChainApplet.
+        // PUDU monitor record / play — the same clicks as the docked
+        // ClientChainApplet's.
         connect(m_aetherialStrip, &AetherialAudioStrip::monitorRecordClicked,
-                this, [this]() {
-            if (m_finalMonitor->isRecording()) {
-                m_finalMonitor->stopRecording();
-            } else {
-                if (m_finalMonitor->isPlaying()) m_finalMonitor->stopPlayback();
-                m_finalMonitor->startRecording();
-            }
-        });
+                m_onAirMonitor.get(), &OnAirMonitor::toggleRecord);
         connect(m_aetherialStrip, &AetherialAudioStrip::monitorPlayClicked,
-                this, [this]() {
-            if (m_finalMonitor->isPlaying()) m_finalMonitor->stopPlayback();
-            else                            m_finalMonitor->startPlayback();
-        });
-        // Seed the strip with the monitor's current state.
-        m_aetherialStrip->setMonitorRecording(m_finalMonitor->isRecording());
-        m_aetherialStrip->setMonitorPlaying(m_finalMonitor->isPlaying());
-        m_aetherialStrip->setMonitorHasRecording(m_finalMonitor->hasRecording());
+                m_onAirMonitor.get(), &OnAirMonitor::togglePlay);
+        connect(m_aetherialStrip, &AetherialAudioStrip::monitorOnAirClicked,
+                m_onAirMonitor.get(), &OnAirMonitor::setOnAir);
+        // The receiver is not kept waiting behind a closed window.
+        connect(m_aetherialStrip, &AetherialAudioStrip::stripHidden,
+                m_onAirMonitor.get(), &OnAirMonitor::cancelWaiting);
+        connect(m_aetherialStrip, &AetherialAudioStrip::monitorSendClicked,
+                m_recordingSender.get(), &RecordingSender::toggle);
+        connect(m_aetherialStrip, &AetherialAudioStrip::monitorSendRequested,
+                m_recordingSender.get(), &RecordingSender::toggleFrom);
+        // Nor does a recording stay on the air without its stop button.
+        connect(m_aetherialStrip, &AetherialAudioStrip::stripHidden,
+                m_recordingSender.get(), [this] { m_recordingSender->stop(); });
+        refreshMonitorButtons();
         // Seed the chain's MIC-ready + TX-active indicators (reuse the
         // tx alias declared above for the EQ cutoff seeding).
         const bool ready = txMicChainReady();
         m_aetherialStrip->setMicInputReady(ready);
-        m_aetherialStrip->setTxActive(ready && tx.isTransmitting());
+        m_aetherialStrip->setTxActive((ready || sendingRecording()) && tx.isTransmitting());
         updateTxAudioPathNotice();
     }
     // windowIsShowing() rather than isVisible(): a minimized strip still
@@ -11215,6 +11298,8 @@ void MainWindow::updateKeyerAvailability()
     // coverage the mirror needs. No TX slice (receive-only) parses as not-CW.
     if (m_audio) {
         m_audio->setTxModeCw(isCwMode(txMode));
+        m_audio->setTxVoiceMode(txAetherVoiceAllowed(
+            txMode, m_radioModel.backendCapabilities().receiveOnlyModes));
     }
     // Both keyers AND a family capability into the availability that drives
     // enabled state, panel auto-hide and F1-F12 arming: the F-keys are
@@ -11972,6 +12057,13 @@ void MainWindow::floatAppletPanel()
             m_appletPanelFloatWindow);
         layout->addWidget(titleBar);
     }
+    // Beside the panel, when the window is wider. Only glass has this scope's colors.
+    const auto followTheme = [window = m_appletPanelFloatWindow] {
+        theme::setContainer(window, glassMenus() ? QStringLiteral("dialog") : QString());
+    };
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, m_appletPanelFloatWindow, followTheme);
+    followTheme();
+    new GlassGround(m_appletPanelFloatWindow, nullptr, nullptr);
 
     m_appletPanel->setParent(m_appletPanelFloatWindow);
     layout->addWidget(m_appletPanel);
@@ -12366,7 +12458,8 @@ void MainWindow::onSpectrumReadyForSHistory(quint32 streamId, const QVector<floa
         auto* panStack = m_panStack;
         SpectrumWidget* sw = panStack ? panStack->spectrum(pan->panId()) : nullptr;
         std::optional<float> noiseFloor;
-        if (sw && sw->noiseFloorDbm() > -500.0f) {
+        // Not the other antenna's, while that one is shown.
+        if (sw && sw->shownAntenna().isEmpty() && sw->noiseFloorDbm() > -500.0f) {
             noiseFloor = sw->noiseFloorDbm();
         }
 

@@ -18,6 +18,8 @@
 
 namespace AetherSDR {
 
+struct RxFilterControl;
+
 // A "slice" in SmartSDR terminology is an independent receive channel.
 // Each slice has its own frequency, mode, filter, and audio settings.
 class SliceModel : public QObject {
@@ -48,6 +50,25 @@ public:
         bool operator==(const ReceiveObservation&) const = default;
     };
     const ReceiveObservation& receiveObservation() const { return m_receiveObservation; }
+    // Counts include same-value reports. A command may update the desktop
+    // getters optimistically, and the two filter edges can arrive separately.
+    struct ReceiveReportCounts {
+        quint64 mode = 0;
+        quint64 filterLow = 0;
+        quint64 filterHigh = 0;
+        bool lowReportedForMode = false;
+        bool highReportedForMode = false;
+        // Actual on/off reply at or after the latest mode report, independent
+        // of optimistic writes and the receive-audio replacement's local gate.
+        std::optional<bool> squelchOnForMode;
+
+        bool freshPassbandSince(const ReceiveReportCounts& before) const
+        {
+            return lowReportedForMode && highReportedForMode
+                && filterLow != before.filterLow && filterHigh != before.filterHigh;
+        }
+    };
+    ReceiveReportCounts receiveReportCounts() const { return m_receiveReportCounts; }
     // Records explicit filter intent without an optimistic value or a wire
     // write. Adaptive filtering must still recognize a daemon operator edit.
     void noteReceiveFilterIntent() { ++m_userFilterEpoch; }
@@ -63,6 +84,8 @@ public:
 
     // Getters
     int     sliceId()    const { return m_id; }
+    quint64 digitalVoiceInstance() const { return m_digitalVoiceInstance; }
+    void retireDigitalVoiceClaim();
     // Per-client display letter from the radio's `index_letter` status field.
     // In Multi-Flex sessions this is the letter as the radio assigns it to
     // *this* client (e.g. the second client's first slice is "A" even when
@@ -81,6 +104,9 @@ public:
     QString mode()       const { return m_mode; }
     // Radio-reported processing chain; empty means unknown, never inferred from mode.
     QString chainMode() const { return m_chainMode; }
+    // Radio-reported hardware DATA state (0 = off, 1..3 = DATA/D1..D3);
+    // nullopt when the backend does not observe a hardware DATA flag.
+    std::optional<int> hardwareDataMode() const { return m_hardwareDataMode; }
     QStringList modeList() const { return m_modeList; }
     int     filterLow()  const { return m_filterLow; }   // Hz offset
     int     filterHigh() const { return m_filterHigh; }
@@ -161,6 +187,11 @@ public:
     int     anflLevel()   const { return m_anflLevel; }
     int     mnLevel()     const { return m_mnLevel; }
     QString agcMode()      const { return m_agcMode; }
+    // The radio's speed while another AGC stands in for it and agcMode() is
+    // off for that: what belongs in a bookmark. Empty: none stands in.
+    QString agcModeInReserve() const { return m_agcModeInReserve; }
+    QString agcModeToKeep() const { return m_agcModeInReserve.isEmpty() ? m_agcMode : m_agcModeInReserve; }
+    void setAgcModeInReserve(const QString& mode) { m_agcModeInReserve = mode; }
     QString flexAgcMode()  const { return m_agcMode; }
     QString receiveAgcMode() const { return m_externalReceiveAudioReplacement
                                           ? m_externalReceiveAgcMode
@@ -225,6 +256,7 @@ public:
         m_squelchOnKnown = false;
         m_squelchLevelKnown = false;
         m_squelchOnReportedForMode = false;
+        m_receiveReportCounts.squelchOnForMode.reset();
         setRestoreManualSquelchAfterMode(false);
         m_squelchRecoveryAwaitingModeReport = false;
         setDisplayAutoSquelch(false);
@@ -280,6 +312,8 @@ public:
     void    applyRecalledStepHz(int hz);
     QVector<int> stepList() const { return m_stepList; }
     int     daxChannel()  const { return m_daxChannel; }
+    std::optional<int> rttyCarrierLowCutHz() const { return m_rttyCarrierLowCutHz; }
+    bool rttyMarkRelative() const { return !m_rttyCarrierLowCutHz; }
     int     rttyMark()        const { return m_rttyMark; }
     int     rttyMarkDefault() const { return m_rttyMarkDefault; }
     int     rttyShift()   const { return m_rttyShift; }
@@ -332,6 +366,10 @@ public:
     void setAudioGain(float gain);
     void setRfGain(float gain);
     void setAudioPan(int pan);
+    // The radio's pan too while a KiwiSDR plays instead of it.
+    void centerAudioPan();
+    // Moves with every pan chosen here, never with the radio's reports.
+    quint64 audioPanRevision() const { return m_audioIntentRevisions[2]; }
     void setAudioMute(bool mute);
     // Audio decoded on this computer (C-QUAM) stands in for the radio's. While
     // active the radio stays muted, and audioMute()/setAudioMute() are the
@@ -350,6 +388,7 @@ public:
     {
         return m_externalReceiveAudioReplacement;
     }
+    bool decodedAudioReplacementActive() const { return m_decodedAudioReplacement; }
     void setDiversity(bool on);
     bool diversity() const { return m_diversity; }
     bool isDiversityChild() const { return m_diversityChild; }
@@ -359,8 +398,9 @@ public:
     float escGain() const { return m_escGain; }
     float escPhaseShift() const { return m_escPhaseShift; }
     void setEscEnabled(bool on);
-    void setEscGain(float gain);
-    void setEscPhaseShift(float deg);
+    // `always` also sends a value the model already has, because the radio may not.
+    void setEscGain(float gain, bool always = false);
+    void setEscPhaseShift(float deg, bool always = false);
     void setRxAntenna(const QString& ant);
     void setTxAntenna(const QString& ant);
     void setLocked(bool locked);
@@ -408,7 +448,8 @@ public:
     void setMnLevel(int v);
     void setAgcMode(const QString& mode);
     // A stored AGC mode replayed by a bookmark recall; the backend decides
-    // whether it overrides the mode's own AGC default.
+    // whether it overrides the mode's own AGC default. With another AGC standing
+    // in, it only changes the reserve.
     void recallAgcMode(const QString& mode);
     void setAgcThreshold(int value);
     void setAgcOffLevel(int value);
@@ -605,6 +646,8 @@ signals:
     void escEnabledChanged(bool on);
     void escGainChanged(float gain);
     void escPhaseShiftChanged(float deg);
+    // What the radio says they are, also when it is what they were.
+    void escReported(std::optional<double> phaseRad, std::optional<double> gain);
     void rfGainChanged(float gain);
     void externalReceiveAgcModeChanged(const QString& mode);
     void externalReceiveAgcThresholdChanged(int value);
@@ -627,6 +670,7 @@ signals:
     void daxChannelChanged(int ch);
     void rttyMarkChanged(int hz);
     void rttyShiftChanged(int hz);
+    void rttyPassbandChanged();
     void diglOffsetChanged(int hz);
     void diguOffsetChanged(int hz);
 
@@ -653,12 +697,10 @@ signals:
     void recordOnChanged(bool on);
     void playOnChanged(bool on);
     void playEnabledChanged(bool enabled);
-    // Legacy no-raw-command regression probe; no setter emits this signal.
-    void commandReady(const QString& cmd);
     // Mode dispatch precedes polarity normalization so synchronous backend
     // defaults win. RadioModel routes it through IRadioBackend::setSliceMode.
     void modeChangeRequested(const QString& mode);
-    void digitalVoiceSliceDisplaced(int sliceId, const QString& previousMode);
+    void digitalVoiceSliceDisplaced(int sliceId, const QString& previousMode, quint64 instance);
 
 public:
     // Filter polarity families (#3434): the single mode→family mapping every
@@ -683,7 +725,7 @@ private:
         for (quint64& revision : m_controlIntentRevisions) { ++revision; }
     }
     friend class RadioModel;
-    void setAdaptiveFilterAvailable(bool available);
+    void setRxFilterControl(const RxFilterControl& control);
     bool refuseOffThread(const char* setter) const;
     void setNrsLevelMaximum(int maximum);
     int m_nrsLevelMaximum = 100;
@@ -750,6 +792,7 @@ private:
     double  m_reportedFrequency{0.0};
     bool    m_frequencyReportedKnown{false};
     ReceiveObservation m_receiveObservation;
+    ReceiveReportCounts m_receiveReportCounts;
     DspParameterValues m_dspParameters;
     QMap<DspParameter, quint64> m_dspParameterRevisions;
     quint64 m_dspParametersRevision{0};
@@ -757,6 +800,8 @@ private:
     bool    m_cquamPilotLocked{false};
     QString m_mode{"USB"};
     QString m_chainMode;
+    std::optional<int> m_hardwareDataMode;
+    quint64 m_digitalVoiceInstance;
     QString m_modeBeforeDigitalVoice;
     QStringList m_modeList;
     int     m_filterLow{-1500};
@@ -835,6 +880,7 @@ private:
     // somewhere the operator can see and drag, not at an edge.
     int     m_mnLevel{50};
     QString m_agcMode{"med"};
+    QString m_agcModeInReserve;
     int     m_agcThreshold{65};
     int     m_agcOffLevel{10};
     bool m_perModeSquelchMemory{false};
@@ -871,6 +917,7 @@ private:
     bool    m_ritCommandInFlight{false};
     bool    m_xitCommandInFlight{false};
     int     m_daxChannel{0};
+    std::optional<int> m_rttyCarrierLowCutHz;
     int     m_rttyMark{2125};
     int     m_rttyMarkDefault{2125};
     bool    m_rttyMarkUserOverride{false};

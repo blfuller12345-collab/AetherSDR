@@ -22,6 +22,11 @@ ReceiveDispatch RadioModel::requestProfile(const ProfileRequest& request,
 {
     if (QThread::currentThread() != thread()) { return ReceiveDispatch::Unsupported; }
     const QPointer<RadioModel> alive(this);
+    if (request.action == ProfileRequest::Action::Load
+        && (request.kind == ProfileRequest::Kind::Global || request.kind == ProfileRequest::Kind::Transmit)) {
+        finishVoiceTailBefore(nullptr);
+        if (!alive) { return ReceiveDispatch::Unsupported; }
+    }
     const RadioControlSession session = controlSession();
     const RadioControlCompletion reply = fencedSetupCompletion(replyContext, completion, true);
     const auto refuse = [&] {
@@ -43,6 +48,11 @@ ReceiveDispatch RadioModel::requestProfile(const ProfileRequest& request,
             : request.kind == ProfileRequest::Kind::Cw ? m_transmitModel.cwProfileList()
             : m_transmitModel.micProfileList();
         if (name.trimmed().isEmpty() || names.contains(name)) { return refuse(); }
+    }
+    if (request.kind == ProfileRequest::Kind::Global
+        && (request.action == ProfileRequest::Action::Save || request.action == ProfileRequest::Action::Create)) {
+        emit globalProfileAboutToBeStored();
+        if (!alive) { return ReceiveDispatch::Unsupported; }
     }
     const RadioControlFence current = [alive, session] {
         return alive && alive->controlSessionCurrent(session);
@@ -126,6 +136,10 @@ ReceiveDispatch RadioModel::requestMemory(const MemoryRequest& request,
     if (QThread::currentThread() != thread()) { return ReceiveDispatch::Unsupported; }
     const QPointer<RadioModel> alive(this);
     const QPointer<QObject> owner(replyContext ? replyContext : this);
+    if (request.action == MemoryRequest::Action::Recall) {
+        finishVoiceTailBefore(request.sliceId >= 0 ? slice(request.sliceId) : nullptr);
+        if (!alive) { return ReceiveDispatch::Unsupported; }
+    }
     const RadioControlSession session = controlSession();
     const bool local = usesLocalMemoryBank();
     const MemoryEntry original = m_memories.value(request.index);

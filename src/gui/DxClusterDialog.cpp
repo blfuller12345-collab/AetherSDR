@@ -1,4 +1,5 @@
 #include "DxClusterDialog.h"
+#include "GlassColorDialog.h"
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
 #include "CanonTableStyle.h"
@@ -69,7 +70,7 @@ QColor getColorForLiveParent(const QColor& initial, DxClusterDialog* parent,
                             const QString& title)
 {
     const QPointer<DxClusterDialog> parentGuard(parent);
-    const QColor color = QColorDialog::getColor(initial, parent, title);
+    const QColor color = QColorDialog::getColor(initial, parent, title, glassColorOptions());
     return parentGuard ? color : QColor();
 }
 
@@ -386,24 +387,24 @@ QGroupBox::title {
     color: {{color.canon.cyan}};
 }
 QPushButton {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
-    border-radius: 4px;
+    border-radius: {{sizing.key.radius|4}}px;
     padding: 3px 6px;
     font-weight: 600;
 }
 QPushButton:hover {
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
     color: {{color.canon.aqua}};
 }
 QPushButton:focus {
     border-color: {{color.canon.aqua}};
 }
 QPushButton:checked {
-    color: {{color.canon.ink}};
-    border-color: {{color.toggle.success.border.checked}};
-    background: {{color.toggle.success.background.checked}};
+    color: {{color.key.onInk|color.canon.ink}};
+    border-color: {{color.key.onEdge|color.toggle.success.border.checked}};
+    background: {{color.key.on|color.toggle.success.background.checked}};
 }
 QPushButton:disabled {
     color: {{color.canon.muted}};
@@ -412,7 +413,7 @@ QPushButton:disabled {
 }
 QPushButton[spotHubPrimary="true"] {
     color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    background: {{color.canon.keyLit|color.canon.cyan}};
     border-color: {{color.canon.cyan}};
 }
 QPushButton[spotHubPrimary="true"]:hover {

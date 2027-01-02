@@ -286,26 +286,28 @@ inline QString primaryToggleButtonStyleTemplate(ToggleTribe tribe = ToggleTribe:
     const QString prefix(toggleTribePrefix(tribe));
     return QStringLiteral(
         "QPushButton {"
-        " background: {{color.toggle.background}};"
+        " background: {{color.tile.key|color.toggle.background}};"
         " color: {{color.toggle.foreground}};"
         " border: 1px solid {{color.toggle.border}};"
-        " border-radius: 3px;"
+        " border-radius: {{sizing.key.radius|3}}px;"
         " padding: 2px 8px;"
         " font-size: 11px;"
         " font-weight: bold;"
         " }"
-        "QPushButton:hover { background: {{color.background.2}}; }"
+        "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
         "QPushButton:checked {"
-        " background: {{%1.background.checked}};"
-        " color: {{%1.foreground.checked}};"
-        " border: 1px solid {{%1.border.checked}};"
+        " background: {{%2|%1.background.checked}};"
+        " color: {{%2Ink|%1.foreground.checked}};"
+        " border: 1px solid {{%2Edge|%1.border.checked}};"
         " }"
         "QPushButton:disabled {"
-        " background: {{color.toggle.background.disabled}};"
+        " background: {{color.tile.clear|color.toggle.background.disabled}};"
         " color: {{color.toggle.foreground.disabled}};"
         " border: 1px solid {{color.toggle.border.disabled}};"
         " }"
-    ).arg(prefix);
+    ).arg(prefix, tribe == ToggleTribe::Success ? QLatin1String("color.tile.good")
+             : tribe == ToggleTribe::Warning ? QLatin1String("color.tile.warn")
+                                             : QLatin1String("color.tile.toggle"));
 }
 
 // Apply the canonical primary toggle-button style to `btn` and register

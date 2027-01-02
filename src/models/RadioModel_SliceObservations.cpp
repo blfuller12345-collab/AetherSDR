@@ -1,11 +1,11 @@
 #include "RadioModel.h"
 #include "SliceModel.h"
-#include "core/DigitalVoiceModeRegistry.h"
 
 #include <QDateTime>
 #include <QPointer>
 #include <QScopeGuard>
 #include <QThread>
+#include <QTimer>
 
 namespace AetherSDR {
 
@@ -28,6 +28,8 @@ void RadioModel::retireObservedSlice(int id, bool keepForeign)
     if (retired) {
         // The lifecycle binding records retirement on this edge exactly once.
         retired->deleteLater();
+        retired->retireDigitalVoiceClaim();
+        if (!alive || session != controlSession()) { return; }
         emit sliceRemoved(id);
     } else {
         noteSliceRetirement(id);
@@ -37,6 +39,109 @@ void RadioModel::retireObservedSlice(int id, bool keepForeign)
     syncDigitalVoiceTxSelection();
     if (!alive || session != controlSession()) { return; }
     if (!keepForeign && (retired || foreignRemoved)) { emit slotOccupancyChanged(id); }
+}
+
+// Turning diversity on, a Flex pans the pair hard left and hard right. Turning
+// it off, it can leave the remaining slice there. Only an end asked for here is
+// corrected, and only once the radio has confirmed it. Either slice may be the
+// one left, so both are noted.
+void RadioModel::expectDiversityEnd(SliceModel* slice)
+{
+    if (!slice || !(slice->isDiversityParent() || slice->isDiversityChild())) { return; }
+    const auto note = [this](SliceModel* s) {
+        DiversityEnd end{s, controlSession(), s->audioPanRevision(), ++m_diversityEndRequests, {}};
+        end.since.start();
+        m_diversityEnds.insert(s->sliceId(), end);
+    };
+    note(slice);
+    SliceModel* partner = this->slice(slice->diversityIndex());
+    if (partner && partner != slice && partner->diversityIndex() == slice->sliceId()
+        && (partner->isDiversityParent() || partner->isDiversityChild())) {
+        note(partner);
+    }
+}
+
+// A Flex opens the second slice of a pair with its own defaults, whatever the
+// first one has (FLEX-8600: AGC-T 60, level 50, not muted). One that was asked
+// for here gets the first one's audio and AGC, once. Its balance stays: the radio
+// puts one antenna in each ear.
+void RadioModel::matchNewDiversityChild(SliceModel* child)
+{
+    constexpr qint64 kConfirmMs = 5000;
+    if (!child->isDiversityChild()) { return; }
+    const auto it = m_diversityStarts.constFind(child->diversityIndex());
+    if (it == m_diversityStarts.cend()) { return; }
+    const DiversityStart start = *it;
+    const QPointer<SliceModel> to = child;
+    const int parentId = child->diversityIndex();
+    const int childId = child->sliceId();
+    // A closed slice still exists for a moment, and another may have its number.
+    const auto current = [&] {
+        return controlSessionCurrent(start.session) && start.slice && to && start.slice != to
+            && slice(parentId) == start.slice && slice(childId) == to;
+    };
+    if (!current() || start.since.elapsed() > kConfirmMs || profileLoadRadioStateWritesHeld()) {
+        m_diversityStarts.erase(it);
+        return;
+    }
+    // It can't be asked for before the radio has said what it is now.
+    if (start.slice->agcThresholdMode() == AgcThresholdMode::Automatic && !child->agcThresholdMode()) { return; }
+    m_diversityStarts.erase(it);
+    const SliceModel* parent = start.slice;
+    const auto set = [&](auto&& apply) { if (current()) { apply(*parent, *to); } };
+    set([](const SliceModel& from, SliceModel& s) { s.setAgcMode(from.agcModeToKeep()); });
+    set([](const SliceModel& from, SliceModel& s) { s.setAgcThreshold(from.flexAgcThreshold()); });
+    set([](const SliceModel& from, SliceModel& s) { s.setAgcOffLevel(from.flexAgcOffLevel()); });
+    set([](const SliceModel& from, SliceModel& s) {
+        if (from.agcThresholdMode() == AgcThresholdMode::Automatic) {
+            s.requestAgcThresholdMode(AgcThresholdMode::Automatic);
+        }
+    });
+    set([](const SliceModel& from, SliceModel& s) { s.setManualSquelch(from.squelchOn(), from.squelchLevel()); });
+    // On Auto that was the level it had found, not the operator's.
+    set([](const SliceModel& from, SliceModel& s) {
+        s.setManualSquelchLevel(from.manualSquelchLevel());
+        if (from.displayAutoSquelchMarginDb()) { s.setDisplayAutoSquelchMarginDb(*from.displayAutoSquelchMarginDb()); }
+        s.setDisplayAutoSquelch(from.displayAutoSquelch());
+    });
+    // Another receiver's volume isn't the slice's own, and with ESC on the radio
+    // refuses the second slice's.
+    if (!current() || parent->escEnabled() || parent->externalReceiveReplacementActive()
+        || parent->decodedAudioReplacementActive()) {
+        return;
+    }
+    const QPointer<RadioModel> alive(this);
+    m_matchingDiversityChild = true;
+    const auto matched = qScopeGuard([alive] { if (alive) { alive->m_matchingDiversityChild = false; } });
+    set([](const SliceModel& from, SliceModel& s) { s.setAudioGain(from.audioGain()); });
+    set([](const SliceModel& from, SliceModel& s) { s.setAudioMute(from.audioMute()); });
+}
+
+// The radio's reports about the end come in one burst that disagrees with itself
+// (FLEX-8600, within 10 ms: 50 then 0, 0 then 50, or 0 throughout). Wait it out,
+// then correct once, unless something newer has decided the pan.
+void RadioModel::centerPanOnceReportsSettle(int sliceId)
+{
+    constexpr qint64 kConfirmMs = 5000;
+    constexpr int kSettleMs = 250;
+    const auto pending = m_diversityEnds.constFind(sliceId);
+    if (pending == m_diversityEnds.cend()) { return; }
+    if (pending->since.elapsed() > kConfirmMs) {
+        m_diversityEnds.erase(pending);
+        return;
+    }
+    QTimer::singleShot(kSettleMs, this, [this, sliceId, request = pending->request] {
+        const auto it = m_diversityEnds.constFind(sliceId);
+        if (it == m_diversityEnds.cend() || it->request != request) { return; }
+        const DiversityEnd end = *it;
+        m_diversityEnds.erase(it);
+        SliceModel* s = end.slice;
+        if (!s || slice(sliceId) != s || !controlSessionCurrent(end.session)
+            || s->audioPanRevision() != end.panRevision
+            || s->isDiversityParent() || s->isDiversityChild()
+            || profileLoadRadioStateWritesHeld()) { return; }
+        s->centerAudioPan();
+    });
 }
 
 void RadioModel::applySliceObservation(const SliceObservation& observation, bool fenced)
@@ -148,21 +253,8 @@ void RadioModel::applySliceObservation(const SliceObservation& observation, bool
             // construction site rather than only the backend-materialising one.
             initializeObservedSlice(s);
             connect(s, &SliceModel::digitalVoiceSliceDisplaced,
-                    this, [this](int sliceId, const QString& previousMode) {
-                SliceModel* displaced = slice(sliceId);
-                if (!displaced
-                    || !DigitalVoiceModeRegistry::modeForRadioMode(
-                            displaced->mode()).has_value()) {
-                    return;
-                }
-                QString restoreMode = previousMode.trimmed().toUpper();
-                if (restoreMode.isEmpty()
-                    || DigitalVoiceModeRegistry::modeForRadioMode(
-                        restoreMode).has_value()) {
-                    restoreMode = DigitalVoiceModeRegistry::descriptor(
-                        DigitalVoiceModeId::DStar).underlyingMode;
-                }
-                displaced->setMode(restoreMode);
+                    this, [this](int sliceId, const QString& previousMode, quint64 instance) {
+                restoreDigitalVoiceSlice(sliceId, instance, previousMode);
             });
             connect(s, &SliceModel::txSliceChanged, this, [this](bool) {
                 m_meterModel.setActiveTxSlice(activeTxSliceNum());
@@ -185,12 +277,14 @@ void RadioModel::applySliceObservation(const SliceObservation& observation, bool
     const bool retunedByOtherClient = !creating && values.frequency
         && observation.sourceHandle != 0 && observation.sourceHandle != clientHandle()
         && *values.frequency != s->frequency();
+    const bool wasPaired = s->isDiversityParent() || s->isDiversityChild();
     s->applyChanges(values);
     if (!currentSlice()) { return; }
     if (retunedByOtherClient) {
         emit sliceRetunedByOtherClient(id, *values.frequency);
         if (!currentSlice()) { return; }
     }
+    if (wasPaired && !s->isDiversityParent() && !s->isDiversityChild()) { centerPanOnceReportsSettle(id); }
     selectSoleValidTxAntennaIfNeeded(s, values.txAntenna.has_value());
     if (!currentSlice()) { return; }
     m_meterModel.setActiveTxSlice(activeTxSliceNum());
@@ -206,8 +300,11 @@ void RadioModel::applySliceObservation(const SliceObservation& observation, bool
             requestTxSlice(s);
         }
         if (currentSlice()) { emit slotOccupancyChanged(id); }
+        if (currentSlice()) { matchNewDiversityChild(s); }
         return;
     }
+    matchNewDiversityChild(s);
+    if (!currentSlice()) { return; }
     if (ownershipChanged) {
         emit slotOccupancyChanged(id);
         if (!currentSlice()) { return; }

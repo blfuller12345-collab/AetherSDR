@@ -1,4 +1,5 @@
 #include "MqttSettingsDialog.h"
+#include "GlassGround.h"
 #include "CanonIndicators.h"
 #include "FramelessResizer.h"
 #include "ModemChrome.h"
@@ -11,7 +12,9 @@
 #include <QAccessible>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QAbstractButton>
 #include <QDialogButtonBox>
+#include <QIcon>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -112,8 +115,8 @@ QMenu::item {
     padding: 4px 18px;
 }
 QMenu::item:selected {
-    color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    color: {{color.canon.keyOnInk|color.canon.onAccent}};
+    background: {{color.canon.tabOn|color.canon.cyan}};
 }
 QMenu::item:disabled {
     color: {{color.control.unavailable}};
@@ -163,11 +166,14 @@ MqttSettingsDialog::MqttSettingsDialog(QWidget* parent)
     // The canon header adds about 40 px to the old 620x520.
     setMinimumSize(620, 560);
     FramelessResizer::install(this);
-    applyCanonSheet(bodyWidget(), [] {
+    applyCanonSheet(bodyWidget(), [this] {
         return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
              + QString::fromLatin1(kMqttCanonRules).arg(kFieldPadV).arg(kFieldPadH)
              + canonSpinArrowRules()
-             + canonItemCheckRules(QStringLiteral("QTableWidget"));
+             + canonItemCheckRules(QStringLiteral("QTableWidget"))
+             + (GlassGround::active(this)
+                    ? QStringLiteral("QMenu::item:selected { border: 1px solid {{color.canon.cyan}}; padding: 3px 17px; }")
+                    : QString());
     });
     buildUi();
     loadSettings();
@@ -369,6 +375,13 @@ void MqttSettingsDialog::buildUi()
     auto* dialogButtons = new QDialogButtonBox(
         QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel);
     root->addWidget(dialogButtons);
+    for (QAbstractButton* button : dialogButtons->buttons()) {
+        const auto refreshIcon = [this, button, icon = button->icon()] {
+            button->setIcon(GlassGround::active(this) ? QIcon() : icon);
+        };
+        refreshIcon();
+        connect(&ThemeManager::instance(), &ThemeManager::themeChanged, button, refreshIcon);
+    }
 
     connect(dialogButtons, &QDialogButtonBox::accepted, this, [this] {
         saveSettings();

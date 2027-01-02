@@ -1,7 +1,10 @@
 #include "AtuPreTuneDialog.h"
+#include "CanonIndicators.h"
 #include "AtuPreTuneCenters.h"
 #include "FramelessWindowTitleBar.h"
+#include "GlassGround.h"
 #include "FramelessResizer.h"
+#include "RoundedMenu.h"
 #include "core/AppSettings.h"
 #include "core/TxKeyingMarker.h"
 #include "models/BandPlanManager.h"
@@ -36,6 +39,28 @@
 namespace AetherSDR {
 
 namespace {
+
+// The sheet of a key that starts tuning or stops it: green and red on the flat
+// themes, a lit key's color and red on glass.
+QString keyStyle(bool go)
+{
+    if (glassMenus()) {
+        const QString color = go ? QStringLiteral("Green") : QStringLiteral("Red");
+        return QStringLiteral(
+            "QPushButton { background: {{color.vfoFlag.key%1}}; border: 1px solid {{color.vfoFlag.key%1Edge}};"
+            " border-radius: 6px; color: {{color.canon.ink}}; padding: 4px 12px; font-weight: bold; }"
+            "QPushButton:hover, QPushButton:focus { border-color: {{color.canon.ink}}; }"
+            "QPushButton:disabled { background: transparent; color: {{color.control.unavailable}};"
+            " border-color: {{color.canon.line}}; }").arg(color);
+    }
+    return go ? QStringLiteral("QPushButton { background: #006030; border: 1px solid #008040; "
+                               "color: {{color.text.primary}}; padding: 4px 12px; font-weight: bold; }"
+                               "QPushButton:hover { background: #007038; }"
+                               "QPushButton:disabled { background: #1a2a1a; color: #556070; }")
+              : QStringLiteral("QPushButton { background: #802020; border: 1px solid {{color.accent.danger}}; "
+                               "color: {{color.text.primary}}; padding: 4px 12px; font-weight: bold; }"
+                               "QPushButton:hover { background: #903030; }");
+}
 
 // Canonical HF/6m amateur bands. Each row carries a search window used to pick
 // which segments of the active BandPlanManager belong to the band — actual
@@ -158,6 +183,8 @@ AtuPreTuneDialog::AtuPreTuneDialog(RadioModel* radio,
       m_bandPlan(bandPlan)
 {
     theme::setContainer(this, QStringLiteral("dialog/atuPreTune"));
+    ThemeManager::instance().applyStyleSheet(
+        this, "QDialog { background: {{color.canon.glass.clear|color.background.0}}; }");
     setWindowTitle(m_externalTuner ? tr("KAT500 Band Pre-Tune Sweep") : tr("ATU Band Pre-Tune Sweep"));
     setModal(false);
     resize(560, 640);
@@ -276,6 +303,7 @@ AtuPreTuneDialog::AtuPreTuneDialog(RadioModel* radio,
         });
     }
     setFramelessMode(AppSettings::instance().value("FramelessWindow", "True").toString() == "True");
+    new GlassGround(this, body, titleBar);
     FramelessResizer::install(this);
     configureTxActions();
 }
@@ -325,6 +353,7 @@ void AtuPreTuneDialog::setFramelessMode(bool on)
 {
     const bool wasVisible = isVisible();
     const QRect g = geometry();
+    GlassGround::prepareWindow(this, on);
     if (on) {
         setWindowFlag(Qt::FramelessWindowHint, true);
         if (m_titleBar) m_titleBar->show();
@@ -400,10 +429,7 @@ void AtuPreTuneDialog::buildConfigPage()
     m_cancelBtn = new QPushButton("Cancel", m_configPage);
     m_startBtn  = new QPushButton("START", m_configPage);
     markTxKeying(m_startBtn);   // starts the ATU pre-tune sweep → keys TX (#3646)
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_startBtn, "QPushButton { background: #006030; border: 1px solid #008040; "
-        "color: {{color.text.primary}}; padding: 4px 12px; font-weight: bold; }"
-        "QPushButton:hover { background: #007038; }"
-        "QPushButton:disabled { background: #1a2a1a; color: #556070; }");
+    applyCanonSheet(m_startBtn, [] { return keyStyle(true); });
     btnRow->addWidget(m_cancelBtn);
     btnRow->addWidget(m_startBtn);
     layout->addLayout(btnRow);
@@ -438,16 +464,13 @@ void AtuPreTuneDialog::buildSweepPage()
     auto* row = new QHBoxLayout;
     m_tuneBtn  = new QPushButton("Tune this frequency", m_sweepPage);
     markTxKeying(m_tuneBtn);   // tunes the current point → keys TX (#3646)
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_tuneBtn, "QPushButton { background: #006030; border: 1px solid #008040; "
-        "color: {{color.text.primary}}; padding: 4px 12px; font-weight: bold; }"
-        "QPushButton:hover { background: #007038; }"
-        "QPushButton:disabled { background: #1a2a1a; color: #556070; }");
+    applyCanonSheet(m_tuneBtn, [] { return keyStyle(true); });
     m_skipBtn  = new QPushButton("Skip", m_sweepPage);
     m_continueAfterFailBtn = new QPushButton("Continue", m_sweepPage);
     markTxKeying(m_continueAfterFailBtn);   // resumes tuning after a failed point → keys TX (#3646)
     m_continueAfterFailBtn->setVisible(false);
     m_abortBtn = new QPushButton("ABORT", m_sweepPage);
-    setAbortButtonAbortMode();
+    applyCanonSheet(m_abortBtn, [this] { return abortButtonSheet(); });
     row->addWidget(m_tuneBtn);
     row->addWidget(m_skipBtn);
     row->addWidget(m_continueAfterFailBtn);
@@ -1015,20 +1038,25 @@ void AtuPreTuneDialog::setStepControlsEnabled(bool enabled)
     if (m_skipBtn) m_skipBtn->setEnabled(enabled);
 }
 
+QString AtuPreTuneDialog::abortButtonSheet() const
+{
+    return m_abortCloses ? QString() : keyStyle(false);
+}
+
 void AtuPreTuneDialog::setAbortButtonAbortMode()
 {
     if (!m_abortBtn) return;
+    m_abortCloses = false;
     m_abortBtn->setText("ABORT");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_abortBtn, "QPushButton { background: #802020; border: 1px solid {{color.accent.danger}}; "
-        "color: {{color.text.primary}}; padding: 4px 12px; font-weight: bold; }"
-        "QPushButton:hover { background: #903030; }");
+    ThemeManager::instance().applyStyleSheet(m_abortBtn, abortButtonSheet());
 }
 
 void AtuPreTuneDialog::setAbortButtonCloseMode()
 {
     if (!m_abortBtn) return;
+    m_abortCloses = true;
     m_abortBtn->setText("Close");
-    m_abortBtn->setStyleSheet(QString());
+    ThemeManager::instance().applyStyleSheet(m_abortBtn, abortButtonSheet());
 }
 
 void AtuPreTuneDialog::finishSweep(const QString& summaryExtra)

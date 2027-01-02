@@ -40,6 +40,8 @@ void RadioModel::recallBandStack(SliceModel* target, BandStackEntry entry,
         })) { return; }
     const QPointer<RadioModel> owner(this);
     const QPointer<SliceModel> original(target);
+    finishVoiceTailBefore(target);
+    if (!owner || !original) { return; }
     const QString panId = target->panId();
     const QPointer<PanadapterModel> pan(panadapter(panId));
     const bool hadPan = !pan.isNull();
@@ -99,7 +101,10 @@ void RadioModel::recallBandStack(SliceModel* target, BandStackEntry entry,
         if (!apply([&] {
             const SliceAgcRequest request{SliceAgcRequest::Field::Mode, entry.agcMode,
                 original->agcThreshold(), original->agcOffLevel(), SliceAgcRequest::Origin::Recall};
-            if (request.valid() && entry.agcMode != original->agcMode()) {
+            // The AGC that stands in for the radio's has it "off" meanwhile.
+            const QString now = original->externalReceiveReplacementActive()
+                ? original->agcMode() : original->agcModeToKeep();
+            if (request.valid() && entry.agcMode != now) {
                 if (original->externalReceiveReplacementActive()) {
                     m_backend->requestSliceAgc(original->sliceId(), request);
                 } else {
@@ -262,6 +267,10 @@ ReceiveDispatch RadioModel::requestSlicePreset(SliceModel* target, const SlicePr
     const RadioControlSession session = controlSession();
     const QPointer<RadioModel> alive(this);
     const QPointer<SliceModel> original(target);
+    if (request.direction && original) {
+        finishVoiceTailBefore(original);
+        if (!alive) { return ReceiveDispatch::Unsupported; }
+    }
     if (!m_backend || !controlSessionCurrent(session) || !request.valid() || m_stagingReceiveModels
         || !original || slice(original->sliceId()) != original
         || isSlotForeign(original->sliceId())) { return ReceiveDispatch::Unsupported; }

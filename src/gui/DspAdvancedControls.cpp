@@ -1,5 +1,6 @@
 #include "DspAdvancedControls.h"
 
+#include "GlassControls.h"
 #include "ControlAvailabilityRegistry.h"
 #include "GuardedSlider.h"
 #include "core/ThemeManager.h"
@@ -59,6 +60,7 @@ void markUnsent(QWidget* widget, bool unsent)
         return;
     }
     widget->setProperty("unsent", unsent);
+    widget->setProperty(glasscontrol::kCueInkProperty, unsent ? QStringLiteral("color.canon.aqua") : QString());
     widget->style()->unpolish(widget);
     widget->style()->polish(widget);
     widget->update();
@@ -175,7 +177,7 @@ DspAdvancedControls::DspAdvancedControls(QWidget* parent)
         "QSpinBox[unsent=true], QComboBox[unsent=true] { color: {{color.canon.aqua}}; font-weight: bold; }"
         "QTabBar:focus, QPushButton:focus, QComboBox:focus, QSpinBox:focus { border-color: {{color.canon.cyan}}; }"
         "QFrame#ControlsFrame QPushButton:focus:enabled {"
-        "background: {{color.canon.cyan}}; color: {{color.canon.onAccent}}; }"));
+        "background: {{color.canon.keyLit|color.canon.cyan}}; color: {{color.canon.onAccent}}; }"));
     connect(m_tabs, &QTabBar::currentChanged, this, [this] {
         m_resetIntent.reset();
         for (Row& row : m_rows) {

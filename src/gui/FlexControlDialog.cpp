@@ -156,7 +156,7 @@ QLabel#LedDot[active="true"] {
 QPushButton#FlexButton,
 QPushButton#PushButton {
     color: {{color.canon.ink}};
-    background: {{color.canon.control}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 7px;
     padding: 8px 12px;
@@ -164,10 +164,10 @@ QPushButton#PushButton {
 }
 QPushButton#PhysicalButton,
 QPushButton#OptionButton {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
-    border-radius: 4px;
+    border-radius: {{sizing.key.radius|4}}px;
     padding: 5px 10px;
     font-size: 12px;
     font-weight: 700;
@@ -177,7 +177,7 @@ QPushButton#PushButton:hover,
 QPushButton#PhysicalButton:hover,
 QPushButton#OptionButton:hover {
     color: {{color.canon.aqua}};
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
 }
 QPushButton#FlexButton:focus,
 QPushButton#PushButton:focus,
@@ -190,9 +190,9 @@ QPushButton#FlexButton[selected="true"],
 QPushButton#PushButton:pressed,
 QPushButton#PhysicalButton[connected="true"],
 QPushButton#OptionButton:checked {
-    color: {{color.canon.ink}};
-    background: {{color.toggle.success.background.checked}};
-    border-color: {{color.toggle.success.border.checked}};
+    color: {{color.key.onInk|color.canon.ink}};
+    background: {{color.key.on|color.toggle.success.background.checked}};
+    border-color: {{color.key.onEdge|color.toggle.success.border.checked}};
 }
 /* The wider handle (16 px) and bordered ring are AetherControl's own look;
    the fill and ring are the green on-state, color.accent.success. */

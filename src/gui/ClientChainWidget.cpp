@@ -5,6 +5,9 @@
 #include "core/ClientTube.h"
 #include "core/ClientPudu.h"
 #include "core/ClientReverb.h"
+#include "core/ClientCfc.h"
+#include "core/ClientMultiband.h"
+#include "TileGlass.h"
 
 #include <QAction>
 #include <QApplication>
@@ -55,29 +58,29 @@ constexpr int   kArrowTip      = 3;
 const char*     kMimeFormat  = "application/x-aethersdr-chain-stage";
 constexpr qreal kRadius      = 5.0;
 
-inline QColor kBgBox() { return AetherSDR::ThemeManager::instance().color("color.background.0"); }
-inline QColor kBgEndpoint() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
-inline QColor kBgActive() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
-inline QColor kBorderIdle() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
-inline QColor kBorderActive() { return AetherSDR::ThemeManager::instance().color("color.accent.dim"); }
-inline QColor kBorderGrey() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
+inline QColor kBgBox(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.0"); }
+inline QColor kBgEndpoint(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
+inline QColor kBgActive(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
+inline QColor kBorderIdle(const QWidget* w) { return AetherSDR::tileglass::color(w, "line", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kBorderActive(const QWidget* w) { return AetherSDR::tileglass::color(w, "accent", AetherSDR::ThemeManager::instance().color(w, "color.accent.dim")); }
+inline QColor kBorderGrey(const QWidget* w) { return AetherSDR::tileglass::color(w, "line", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
 // MIC endpoint "ready" state — matches RxApplet's SQL-button green
 // so users recognise the visual language across the sidebar.
-inline QColor kBgMicReady() { return AetherSDR::ThemeManager::instance().color("color.accent.success"); }
-inline QColor kBorderMicReady() { return AetherSDR::ThemeManager::instance().color("color.accent.success"); }
-inline QColor kTextMicReady() { return AetherSDR::ThemeManager::instance().color("color.accent.success"); }
+inline QColor kBgMicReady(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
+inline QColor kBorderMicReady(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
+inline QColor kTextMicReady(const QWidget* w) { return AetherSDR::tileglass::color(w, AetherSDR::tileglass::okName(w, "Ink"), AetherSDR::ThemeManager::instance().color(w, "color.accent.success")); }
 // TX endpoint "active" state — red, pulsing via setTxActive().
 // Two shades lerped by the pulse factor give a breathing effect.
-inline QColor kBgTxActiveDim() { return AetherSDR::ThemeManager::instance().color("color.background.tx"); }
-inline QColor kBgTxActiveHot() { return AetherSDR::ThemeManager::instance().color("color.accent.danger"); }
-inline QColor kBorderTxActive() { return AetherSDR::ThemeManager::instance().color("color.accent.danger"); }
-inline QColor kTextTxActive() { return AetherSDR::ThemeManager::instance().color("color.accent.danger"); }
-inline QColor kConnector() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
-inline QColor kTextLabel() { return AetherSDR::ThemeManager::instance().color("color.text.primary"); }
-inline QColor kTextDim() { return AetherSDR::ThemeManager::instance().color("color.background.3"); }
-inline QColor kLedActive() { return AetherSDR::ThemeManager::instance().color("color.accent.success"); }
-inline QColor kLedBypass() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
-inline QColor kDropIndicator() { return AetherSDR::ThemeManager::instance().color("color.accent.dim"); }
+inline QColor kBgTxActiveDim(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.tx"); }
+inline QColor kBgTxActiveHot(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.danger"); }
+inline QColor kBorderTxActive(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.danger"); }
+inline QColor kTextTxActive(const QWidget* w) { return AetherSDR::tileglass::color(w, "dangerInk", AetherSDR::ThemeManager::instance().color(w, "color.accent.danger")); }
+inline QColor kConnector(const QWidget* w) { return AetherSDR::tileglass::color(w, "lineHi", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kTextLabel(const QWidget* w) { return AetherSDR::tileglass::color(w, "ink", AetherSDR::ThemeManager::instance().color(w, "color.text.primary")); }
+inline QColor kTextDim(const QWidget* w) { return AetherSDR::tileglass::color(w, "off", AetherSDR::ThemeManager::instance().color(w, "color.background.3")); }
+inline QColor kLedActive(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
+inline QColor kLedBypass(const QWidget* w) { return AetherSDR::tileglass::color(w, "lineHi", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kDropIndicator(const QWidget* w) { return AetherSDR::tileglass::color(w, "accent", AetherSDR::ThemeManager::instance().color(w, "color.accent.dim")); }
 
 // User-facing short label for each stage.  Kept 4 chars or fewer so
 // it fits inside the narrow boxes when the chain is crowded.
@@ -91,6 +94,8 @@ QString stageLabel(AudioEngine::TxChainStage s)
         case AudioEngine::TxChainStage::Tube:   return "TUBE";
         case AudioEngine::TxChainStage::Enh:    return "EVO";
         case AudioEngine::TxChainStage::Reverb: return "VERB";
+        case AudioEngine::TxChainStage::Cfc:    return "CFC";
+        case AudioEngine::TxChainStage::Multiband: return "MB";
         case AudioEngine::TxChainStage::None:   return "";
     }
     return "";
@@ -123,7 +128,11 @@ ClientChainWidget::ClientChainWidget(QWidget* parent) : QWidget(parent)
 
 void ClientChainWidget::setAudioEngine(AudioEngine* engine)
 {
+    if (m_audio) disconnect(m_audio, nullptr, this, nullptr);
     m_audio = engine;
+    if (m_audio) {
+        connect(m_audio, &AudioEngine::clientClarityStateChanged, this, qOverload<>(&QWidget::update));
+    }
     rebuildLayout();
     update();
 }
@@ -167,6 +176,8 @@ bool ClientChainWidget::isStageImplemented(AudioEngine::TxChainStage s) const
         case AudioEngine::TxChainStage::Tube:
         case AudioEngine::TxChainStage::Enh:
         case AudioEngine::TxChainStage::Reverb:
+        case AudioEngine::TxChainStage::Cfc:
+        case AudioEngine::TxChainStage::Multiband:
             return true;
         case AudioEngine::TxChainStage::Gate:   // retired: RN2 replaces it
         case AudioEngine::TxChainStage::DeEss:  // retired
@@ -195,11 +206,34 @@ bool ClientChainWidget::isStageBypassed(AudioEngine::TxChainStage s) const
             return !(m_audio->clientPuduTx() && m_audio->clientPuduTx()->isEnabled());
         case AudioEngine::TxChainStage::Reverb:
             return !(m_audio->clientReverbTx() && m_audio->clientReverbTx()->isEnabled());
+        case AudioEngine::TxChainStage::Cfc:
+            return !(m_audio->clientCfcTx() && m_audio->clientCfcTx()->isEnabled());
+        case AudioEngine::TxChainStage::Multiband:
+            return !(m_audio->clientMultibandTx() && m_audio->clientMultibandTx()->isEnabled());
         case AudioEngine::TxChainStage::None:
             return true;
     }
     // No default: a new stage must be added above, or -Wswitch says so.
     return true;
+}
+
+bool ClientChainWidget::isVoiceOn() const
+{
+    return m_audio && m_audio->clientClarityTxEnabled()
+        && m_audio->clientClarityTxData() == AudioEngine::ClarityData::Ready;
+}
+
+void ClientChainWidget::toggleVoice()
+{
+    if (m_audio) m_audio->setClientClarityTxEnabled(!m_audio->clientClarityTxEnabled());
+}
+
+QRectF ClientChainWidget::voiceBoxRect() const
+{
+    for (const BoxRect& b : m_boxes) {
+        if (b.isVoice) return b.rect;
+    }
+    return {};
 }
 
 void ClientChainWidget::rebuildLayout()
@@ -208,9 +242,9 @@ void ClientChainWidget::rebuildLayout()
     if (!m_audio) return;
 
     // Assemble the signal-order list — MIC first, then user's chain,
-    // then TX sink.
+    // AetherVoice, then TX sink.
     const auto stages = m_audio->txChainStages();
-    const int totalBoxes = 2 + stages.size();
+    const int totalBoxes = 3 + stages.size();
     if (totalBoxes <= 0) return;
 
     // Snake layout: wrap the chain into multiple rows so 8 boxes fit
@@ -269,6 +303,8 @@ void ClientChainWidget::rebuildLayout()
     int idx = 0;
     addBox(AudioEngine::TxChainStage::None, true, idx++);
     for (auto s : stages) addBox(s, false, idx++);
+    addBox(AudioEngine::TxChainStage::None, false, idx++);
+    m_boxes.last().isVoice = true;
     addBox(AudioEngine::TxChainStage::None, true, idx++);
 
     // Resize widget height to fit all rows.
@@ -289,7 +325,7 @@ int ClientChainWidget::dropInsertIndex(const QPointF& pos) const
 {
     // Return an index in the *processor list* (excluding endpoints)
     // where the dragged stage should be inserted.  Processor boxes
-    // live at m_boxes[1 .. size-2].  In the snake layout, the nearest
+    // live at m_boxes[1 .. size-3], before AetherVoice.  In the snake layout, the nearest
     // box is the one whose centre is closest to the cursor (2D
     // distance), and the drop lands on the "before" side of that box
     // if the cursor is to its left (or above-then-left on odd rows),
@@ -332,12 +368,12 @@ int ClientChainWidget::dropInsertIndex(const QPointF& pos) const
     // is signal index 0).  "Before" means insert at nearestProcIdx;
     // "after" means insert at nearestProcIdx + 1.  MIC / TX endpoints
     // clamp to the first / last valid processor insertion slots.
-    const int nProc = m_boxes.size() - 2;
+    const int nProc = m_boxes.size() - 3;
     int procIdx;
     if (nearestSignalIdx == 0) {
         procIdx = 0;                              // anchored at MIC → before first
-    } else if (nearestSignalIdx == m_boxes.size() - 1) {
-        procIdx = nProc;                          // anchored at TX → after last
+    } else if (nearestSignalIdx > nProc) {
+        procIdx = nProc;                          // at AetherVoice or TX → after last
     } else {
         const int p = nearestSignalIdx - 1;       // processor-list index
         procIdx = beforeInSignal ? p : p + 1;
@@ -351,7 +387,14 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
 
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.fillRect(rect(), AetherSDR::ThemeManager::instance().color("color.background.0"));
+    const bool glass = tileglass::active(this);
+    if (!glass) {
+        p.fillRect(rect(), AetherSDR::ThemeManager::instance().color("color.background.0"));
+    }
+    // A glass key, lit for a stage that works on the audio.
+    const auto key = [this](const QByteArray& token, const QRectF& box) {
+        return ThemeManager::instance().brush(this, QLatin1String(token), box.toRect());
+    };
 
     if (m_boxes.isEmpty()) return;
 
@@ -373,12 +416,12 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
         head.lineTo(tip.x() - u.x() * kArrowTip - perp.x() * kArrowTip,
                     tip.y() - u.y() * kArrowTip - perp.y() * kArrowTip);
         head.closeSubpath();
-        p.setBrush(kConnector());
+        p.setBrush(kConnector(this));
         p.setPen(Qt::NoPen);
         p.drawPath(head);
     };
 
-    p.setPen(QPen(kConnector(), 2.0));
+    p.setPen(QPen(kConnector(this), 2.0));
     for (int i = 0; i + 1 < m_boxes.size(); ++i) {
         const QRectF a = m_boxes[i].rect;
         const QRectF b = m_boxes[i + 1].rect;
@@ -396,7 +439,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
                 from = QPointF(a.right(), a.center().y());
                 to   = QPointF(b.left() - 1, b.center().y());
             }
-            p.setPen(QPen(kConnector(), 2.0));
+            p.setPen(QPen(kConnector(this), 2.0));
             p.drawLine(from, to);
             drawArrowHead(to, from);
         } else {
@@ -416,7 +459,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
                 : QPointF(b.left(),  b.center().y());
             const qreal turnX = turnRight ? aEdge.x() + kTurnOffset
                                           : aEdge.x() - kTurnOffset;
-            p.setPen(QPen(kConnector(), 2.0));
+            p.setPen(QPen(kConnector(this), 2.0));
             p.drawLine(aEdge,                       QPointF(turnX, aEdge.y()));
             p.drawLine(QPointF(turnX, aEdge.y()),   QPointF(turnX, bEdge.y()));
             p.drawLine(QPointF(turnX, bEdge.y()),   bEdge);
@@ -444,29 +487,29 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
             const bool micReady = firstEndpoint && m_micInputReady;
             const bool txActive = lastEndpoint && m_txActive;
 
-            QBrush bodyBrush(kBgEndpoint());
-            QColor borderCol = kBorderGrey();
-            QColor textCol   = kTextLabel();
+            QBrush bodyBrush = glass ? key("color.tile.key", b.rect) : QBrush(kBgEndpoint(this));
+            QColor borderCol = kBorderGrey(this);
+            QColor textCol   = kTextLabel(this);
 
             if (micReady) {
-                bodyBrush = kBgMicReady();
-                borderCol = kBorderMicReady();
-                textCol   = kTextMicReady();
+                bodyBrush = glass ? key("color.tile." + tileglass::okName(this), b.rect) : QBrush(kBgMicReady(this));
+                borderCol = kBorderMicReady(this);
+                textCol   = kTextMicReady(this);
             } else if (txActive) {
                 // Smooth 1 Hz breathing: pulse factor sweeps
                 // sin(2πt) rescaled to 0..1.  Lerp the body fill
                 // between dim-red and hot-red so it "glows."
                 const float pulse = 0.5f + 0.5f *
                     std::sin(m_txPulsePhase * 2.0f * 3.14159265f);
-                const int r = static_cast<int>(kBgTxActiveDim().red()   +
-                    pulse * (kBgTxActiveHot().red()   - kBgTxActiveDim().red()));
-                const int g = static_cast<int>(kBgTxActiveDim().green() +
-                    pulse * (kBgTxActiveHot().green() - kBgTxActiveDim().green()));
-                const int bl = static_cast<int>(kBgTxActiveDim().blue() +
-                    pulse * (kBgTxActiveHot().blue()  - kBgTxActiveDim().blue()));
+                const int r = static_cast<int>(kBgTxActiveDim(this).red()   +
+                    pulse * (kBgTxActiveHot(this).red()   - kBgTxActiveDim(this).red()));
+                const int g = static_cast<int>(kBgTxActiveDim(this).green() +
+                    pulse * (kBgTxActiveHot(this).green() - kBgTxActiveDim(this).green()));
+                const int bl = static_cast<int>(kBgTxActiveDim(this).blue() +
+                    pulse * (kBgTxActiveHot(this).blue()  - kBgTxActiveDim(this).blue()));
                 bodyBrush = QColor(r, g, bl);
-                borderCol = kBorderTxActive();
-                textCol   = kTextTxActive();
+                borderCol = kBorderTxActive(this);
+                textCol   = kTextTxActive(this);
             }
 
             p.setBrush(bodyBrush);
@@ -478,13 +521,14 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
             continue;
         }
 
-        const bool implemented = isStageImplemented(b.stage);
-        const bool bypassed    = isStageBypassed(b.stage);
+        const bool implemented = b.isVoice || isStageImplemented(b.stage);
+        const bool bypassed    = b.isVoice ? !isVoiceOn() : isStageBypassed(b.stage);
 
         // Body.
-        p.setBrush(bypassed ? kBgBox() : kBgActive());
-        p.setPen(QPen(implemented ? (bypassed ? kBorderIdle() : kBorderActive())
-                                  : kBorderGrey(), 1.0));
+        p.setBrush(glass ? key(bypassed ? "color.tile.clear" : "color.tile.on", b.rect)
+                         : QBrush(bypassed ? kBgBox(this) : kBgActive(this)));
+        p.setPen(QPen(implemented ? (bypassed ? kBorderIdle(this) : kBorderActive(this))
+                                  : kBorderGrey(this), 1.0));
         p.drawRoundedRect(b.rect, kRadius, kRadius);
 
         // LED dot (top-right) — green when active, dim when bypassed,
@@ -492,7 +536,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
         // box size without crowding the label.
         if (implemented) {
             const QPointF led(b.rect.right() - 4, b.rect.top() + 4);
-            p.setBrush(bypassed ? kLedBypass() : kLedActive());
+            p.setBrush(bypassed ? kLedBypass(this) : kLedActive(this));
             p.setPen(Qt::NoPen);
             p.drawEllipse(led, 1.8, 1.8);
         }
@@ -500,8 +544,8 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
         // Label — unimplemented stages paint in dim text; the "soon"
         // secondary caption no longer fits in a 20 px box, so we drop
         // it and rely on the greyed-out appearance + tooltip instead.
-        p.setPen(implemented ? kTextLabel() : kTextDim());
-        p.drawText(b.rect, Qt::AlignCenter, stageLabel(b.stage));
+        p.setPen(implemented ? kTextLabel(this) : kTextDim(this));
+        p.drawText(b.rect, Qt::AlignCenter, b.isVoice ? QStringLiteral("VOICE") : stageLabel(b.stage));
     }
 
     // Drop-position indicator — a thick vertical bar at the midpoint
@@ -518,7 +562,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
                               (lr.center().y() + rr.center().y()) * 0.5);
             // Use the "after" box's row so the indicator visually
             // precedes where the new stage will go.
-            p.setPen(QPen(kDropIndicator(), 3.0));
+            p.setPen(QPen(kDropIndicator(this), 3.0));
             p.drawLine(QPointF(mid.x(), rr.top() - 2),
                        QPointF(mid.x(), rr.bottom() + 2));
         }
@@ -552,6 +596,10 @@ void ClientChainWidget::mouseMoveEvent(QMouseEvent* ev)
     if ((ev->position().toPoint() - m_pressPos).manhattanLength() < 6) return;
 
     const auto& b = m_boxes[m_pressIndex];
+    if (b.isVoice) {   // its place is fixed, and a pull is no click
+        m_pressIndex = -1;
+        return;
+    }
     auto* drag = new QDrag(this);
     auto* mime = new QMimeData;
     mime->setData(kMimeFormat,
@@ -564,15 +612,15 @@ void ClientChainWidget::mouseMoveEvent(QMouseEvent* ev)
     {
         QPainter pp(&pix);
         pp.setRenderHint(QPainter::Antialiasing, true);
-        pp.setBrush(kBgActive());
-        pp.setPen(QPen(kBorderActive(), 1.0));
+        pp.setBrush(kBgActive(this));
+        pp.setPen(QPen(kBorderActive(this), 1.0));
         pp.drawRoundedRect(QRectF(0, 0, pix.width() - 1, pix.height() - 1),
                            kRadius, kRadius);
         QFont f = pp.font();
         f.setPixelSize(9);
         f.setBold(true);
         pp.setFont(f);
-        pp.setPen(kTextLabel());
+        pp.setPen(kTextLabel(this));
         pp.drawText(pix.rect(), Qt::AlignCenter, stageLabel(b.stage));
     }
     drag->setPixmap(pix);
@@ -614,7 +662,7 @@ void ClientChainWidget::mouseDoubleClickEvent(QMouseEvent* ev)
 
     const int idx = hitTest(ev->position());
     if (idx < 0 || m_boxes[idx].isEndpoint) return;
-    if (!isStageImplemented(m_boxes[idx].stage)) return;
+    if (!m_boxes[idx].isVoice && !isStageImplemented(m_boxes[idx].stage)) return;
     emit editRequested(m_boxes[idx].stage);
     ev->accept();
 }
@@ -624,6 +672,7 @@ void ClientChainWidget::toggleStageBypass(int boxIdx)
     if (!m_audio) return;
     if (boxIdx < 0 || boxIdx >= m_boxes.size()) return;
     if (m_boxes[boxIdx].isEndpoint) return;
+    if (m_boxes[boxIdx].isVoice) { toggleVoice(); return; }
     const auto stage = m_boxes[boxIdx].stage;
     if (!isStageImplemented(stage)) return;
 
@@ -669,6 +718,20 @@ void ClientChainWidget::toggleStageBypass(int boxIdx)
             }
             handled = true;
             break;
+        case AudioEngine::TxChainStage::Cfc:
+            if (m_audio->clientCfcTx()) {
+                m_audio->clientCfcTx()->setEnabled(newEnabled);
+                m_audio->saveClientCfcSettings();
+            }
+            handled = true;
+            break;
+        case AudioEngine::TxChainStage::Multiband:
+            if (m_audio->clientMultibandTx()) {
+                m_audio->clientMultibandTx()->setEnabled(newEnabled);
+                m_audio->saveClientMultibandSettings();
+            }
+            handled = true;
+            break;
         case AudioEngine::TxChainStage::None:
             break;
     }
@@ -683,6 +746,17 @@ void ClientChainWidget::contextMenuEvent(QContextMenuEvent* ev)
     const int idx = hitTest(ev->pos());
     if (idx < 0 || m_boxes[idx].isEndpoint) { QWidget::contextMenuEvent(ev); return; }
     const auto stage = m_boxes[idx].stage;
+    if (m_boxes[idx].isVoice) {
+        QMenu voiceMenu(this);
+        voiceMenu.addAction(tr("Stage — AetherVoice"))->setEnabled(false);
+        voiceMenu.addSeparator();
+        const QAction* toggle = voiceMenu.addAction(isVoiceOn() ? tr("Bypass") : tr("Enable"));
+        const QAction* edit = voiceMenu.addAction(tr("Edit…"));
+        const QAction* picked = voiceMenu.exec(ev->globalPos());
+        if (picked == toggle) toggleVoice();
+        else if (picked == edit) emit editRequested(stage);
+        return;
+    }
     if (!isStageImplemented(stage) || !m_audio) {
         QToolTip::showText(ev->globalPos(),
             QString("<b>%1</b> — not implemented yet").arg(stageLabel(stage)),
@@ -723,6 +797,12 @@ void ClientChainWidget::contextMenuEvent(QContextMenuEvent* ev)
         } else if (stage == AudioEngine::TxChainStage::Reverb && m_audio->clientReverbTx()) {
             m_audio->clientReverbTx()->setEnabled(newEnabled);
             m_audio->saveClientReverbSettings();
+        } else if (stage == AudioEngine::TxChainStage::Cfc && m_audio->clientCfcTx()) {
+            m_audio->clientCfcTx()->setEnabled(newEnabled);
+            m_audio->saveClientCfcSettings();
+        } else if (stage == AudioEngine::TxChainStage::Multiband && m_audio->clientMultibandTx()) {
+            m_audio->clientMultibandTx()->setEnabled(newEnabled);
+            m_audio->saveClientMultibandSettings();
         }
         emit stageEnabledChanged(stage, newEnabled);
         update();

@@ -41,13 +41,30 @@ Tokens can also be **scoped**: the theme JSON can override a token for
 a widget subtree (for example, the `applet/tx` scope turns the
 checked-toggle accent red where the root theme has it blue — scope
 paths are slash-joined, and a widget opts in by carrying the path in
-its `themeContainer` property). The `canon` scope does the same for
+its `themeContainer` property). The `dialog` scope gives older dialogs such
+as Panadapter Layout their 2027 glass colors. Network Diagnostics and
+Waveforms use `canon/networkDiag` and `canon/waveforms`. The `canon` scope does the same for
 whole windows: AetherRX, AetherTX, AetherModem, AetherMap, AetherGPS, SpotHub, FreeDV Reporter, AetherControl, the multiFLEX Dashboard, Radio Setup,
 TX Band Settings, Callsign Lookup, Connect to Radio, AGC-T Calibration, Icom RC-28 Button Mapping, FFTW Wisdom, MQTT Settings, Keyboard Shortcuts, Ulanzi Dial — Control Mapping, Net Scheduler, Memory Channels, Theme Editor, Support & Diagnostics, the Help guides, Runtime Monitor, What's New, Radio Health, Profile Manager, Import/Export Profiles, MIDI Controller Mapping and Settings Browser sit under `canon/aetherRx`, `canon/aetherTx`, `canon/aetherModem`,
 `canon/aetherMap`, `canon/aetherGps`, `canon/spotHub`, `canon/freedvReporter`, `canon/aetherControl`, `canon/multiFlex`, `canon/radioSetup`, `canon/txBand`, `canon/callsignLookup`, `canon/connection`, `canon/agcCalibration`, `canon/rc28Mapping`, `canon/nr2Wisdom`, `canon/mqttSettings`, `canon/shortcuts`, `canon/ulanziDial`, `canon/netScheduler`, `canon/memory`, `canon/themeEditor`, `canon/support`, `canon/help`, `canon/runtimeMonitor`, `canon/whatsNew`, `canon/radioHealth`, `canon/profileManager`, `canon/profileIO`, `canon/midiMapping` and `canon/settingsBrowser`, and it maps the base tokens onto the canon palette
 there (see [`aethersdr-style-guide.md`](aethersdr-style-guide.md)). The
+applets are glass on AetherSDR 2027 through `color.tile.*` in the `applet` scope, and in
+`canon/applet` for the KPA500, KAT500, KXPA100 and Satellite applets, which are canon tiles on
+every theme. Painted parts use `TileGlass.h`. These use the same tokens from scopes of their own: the stage
+editors (`applet/editor`), CWX (`applet/cwx`), the band stack (`applet/bandStack`), the noise reduction
+pop-ups (`applet/dspPopup`), messages over the panadapter (`applet/message`), the station name
+(`applet/station`), the voice keyer (`applet/dvk`) and, only where menus are glass, the title bar's radios
+list (`applet/radios`), the net reminder (`applet/netReminder`) and the Wideband Bandscope's graph
+(`applet/bandscope`). A stage editor creates a `StageEditorGlass` first in its constructor. A window that is
+hidden and shown again calls `GlassGround::remakeWindow()` when the theme changes, and one whose plain
+ground is not `color.background.0` names it with `setPlainGround()`. Right-click menus and plain
+dialogs take the glass by themselves. A call to `QColorDialog::getColor` passes
+`glassColorOptions()` (`GlassColorDialog.h`), or 2027 opens the system's color window. The
 widget-aware accessors below resolve scope automatically — prefer them
 inside applets and anything painted inside a scoped window.
+
+The ground behind popped-out panadapters and the popped-out applet panel's window take their glass
+from the `dialog` scope.
 
 A large canon window styles its pages from one sheet on its body rather than
 a sheet per widget. Radio Setup's widgets carry a role the sheet selects on
@@ -289,7 +306,8 @@ no-literals rule above:
 **The exemption is not automatic in CI.** The ratchet in §6 counts every
 hex literal in any file outside `COLOUR_ALLOWLIST`
 (`tools/audit_colours.py`), which today lists only
-`src/core/ThemeManager.cpp` and `ThemeSeedGenerated.cpp` — so adding one
+`src/core/ThemeManager.cpp`, `ThemeSeedGenerated.cpp` and
+`src/models/Ft8HighlightSchemes.cpp` — so adding one
 swatch to `CompactColorPicker.cpp` fails the gate. If your colour is
 genuinely data, add the FILE to `COLOUR_ALLOWLIST` with a reason in the
 same PR.

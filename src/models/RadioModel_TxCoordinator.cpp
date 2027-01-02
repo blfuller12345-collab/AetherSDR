@@ -100,6 +100,17 @@ void RadioModel::setHostMicrophoneHeld(bool held)
     }
 }
 
+void RadioModel::setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling)
+{
+    if (ceiling == m_transmitDriveCeiling) {
+        return;
+    }
+    m_transmitDriveCeiling = ceiling;
+    if (m_backend) {
+        m_backend->setTransmitDriveCeiling(m_transmitDriveCeiling);
+    }
+}
+
 void RadioModel::engageRadioMicrophone(TransmitModel::PttSource source)
 {
     if (!m_backend) {
@@ -205,11 +216,33 @@ void RadioModel::abortTxProducerInputs(const TxCoordinator::Producer& producer,
     }
 }
 
+bool RadioModel::playbackTakesKeyDown(const TxCoordinator::Request* request,
+                                      TransmitModel::PttSource source)
+{
+    if (!m_playbackOnAir.playing || !m_playbackOnAir.playing(request)
+        || (request && m_txCoordinator.isIndependentRequest(*request))) {
+        return false;
+    }
+    if (source != TransmitModel::PttSource::Dax && source != TransmitModel::PttSource::Wspr) {
+        m_playbackOnAir.stop();
+    }
+    // Ended before it keyed: no transmit edge follows to put back a MOX button
+    // that this press has already toggled.
+    if (!m_transmitModel.isTransmitting()) {
+        emit m_transmitModel.moxChanged(false);
+    }
+    return true;
+}
+
 bool RadioModel::requestProducerPttOn(const TxCoordinator::Request& request,
                                      TransmitModel::PttSource source, TxActivity activity)
 {
     if (QThread::currentThread() != thread()
         || !(static_cast<unsigned>(activity) & kPttActivities)) {
+        return false;
+    }
+    if (playbackTakesKeyDown(&request, source)) {
+        (void)setProducerTransmit(request, false, source);   // retire it: a used-up press keys nothing later
         return false;
     }
     bool engaged = false;
@@ -680,6 +713,10 @@ bool RadioModel::requestProducerTune(const TxCoordinator::Request& request, bool
     }
     if (!on) {
         noteTxTimeoutRelease(request);
+        if (m_transmitModel.isTuning() && m_localTxController && m_localTxController->ownsRequest(request)
+            && !m_txCoordinator.requestIntent(request).isActivity(TxActivity::Tune)) {
+            emit localTuneStopUnheld();
+        }
     }
     bool dispatched = false;
     const TransmitModel::KeyingRoute route = producerKeyingRoute(request, TxActivity::Tune, dispatched);
@@ -805,7 +842,8 @@ bool RadioModel::dispatchTuneIntent(bool on, const TxCoordinator::Request* reque
             };
         }
         dispatched = true;
-        m_backend->setTune(on, m_transmitModel.tunePower(), on ? operation : cleanup,
+        m_backend->setTune(on, clientTransverterCappedPower(m_transmitModel.tunePower()),
+                           on ? operation : cleanup,
                            trackTxQueue(operation, finished));
         if (commandEpoch == m_tuneCommandEpoch) {
             publishCommandedBackendTransmitEdge(on);
@@ -1559,6 +1597,7 @@ void RadioModel::cancelLocalTransmit()
     if (QThread::currentThread() != thread()) {
         return;
     }
+    retireHardwareDax();
     ++*m_transmitStopCount;
     // This is explicit operator Stop, unlike automatic operation retirement.
     // DVK stop is global; automatic cleanup cannot prove another client's
@@ -1685,6 +1724,7 @@ void RadioModel::resetTxOperations()
     // Close admission BEFORE cancellation/reply/model notifications can reenter
     // us; operation recovery alone only covers a previously active operation.
     m_txSessionClosing = true;
+    retireHardwareDax();
     {
         const bool latched = m_txTimeout.latched();
         m_txTimeout.reset();

@@ -1,5 +1,7 @@
 #include "RadioTabBar.h"
 
+#include "CanonScrollBarStyle.h"
+#include "RoundedMenu.h"
 #include "core/ThemeManager.h"
 
 #include <QApplication>
@@ -11,6 +13,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLinearGradient>
 #include <QMenu>
 #include <QSet>
 #include <QKeyEvent>
@@ -437,13 +440,58 @@ void RadioTab::paintEvent(QPaintEvent* ev)
     shape.addRoundedRect(body, kTabRadius, kTabRadius);
 
     if (isChecked()) {
-        p.fillPath(shape,
-                   theme.color(this, QStringLiteral("color.titlebar.tab.active.background")));
-        p.setPen(QPen(theme.color(this, QStringLiteral("color.titlebar.tab.active.border")), 1));
-        p.drawPath(shape);
-        p.setPen(QPen(theme.color(this, QStringLiteral("color.border.accent")), 2));
-        p.drawLine(QPointF(kTabRadius + 4, height() - 2),
-                   QPointF(width() - kTabRadius - 4, height() - 2));
+        const bool is2027 = theme.value(this, QStringLiteral("style.chrome"))
+            == QLatin1String("2027");
+        if (is2027) {
+            QLinearGradient tabFill(body.topLeft(), body.bottomLeft());
+            tabFill.setColorAt(0.0, theme.color(this, QStringLiteral("color.titlebar.tab.active.top")));
+            tabFill.setColorAt(1.0, theme.color(this, QStringLiteral("color.titlebar.tab.active.bottom")));
+            p.fillPath(shape, tabFill);
+
+            // Soft internal caustic under-glow + top-bevel specular catchlight
+            // (clipped inside the pill, connecting to the bar's caustic hairline).
+            p.save();
+            p.setClipPath(shape);
+            const QColor glowCore = theme.color(this, QStringLiteral("color.titlebar.tab.active.innerGlow"));
+            if (glowCore.isValid() && glowCore.alpha() > 0) {
+                QColor glowMid = glowCore;
+                glowMid.setAlphaF(glowCore.alphaF() * 0.34);
+                QColor glowClear = glowCore;
+                glowClear.setAlpha(0);
+                const qreal radius = qMax<qreal>(width() * 0.52, 24.0);
+                QRadialGradient innerGlow(QPointF(width() * 0.5, height() + 3.0), radius);
+                innerGlow.setColorAt(0.0, glowCore);
+                innerGlow.setColorAt(0.55, glowMid);
+                innerGlow.setColorAt(1.0, glowClear);
+                p.fillRect(body, innerGlow);
+            }
+            const QColor glint = theme.color(this, QStringLiteral("color.titlebar.tab.active.topGlint"));
+            if (glint.isValid() && glint.alpha() > 0 && body.width() > 16.0) {
+                QColor glintClear = glint;
+                glintClear.setAlpha(0);
+                QLinearGradient topGlint(body.left() + 8.0, 0.0, body.right() - 8.0, 0.0);
+                topGlint.setColorAt(0.0, glintClear);
+                topGlint.setColorAt(0.5, glint);
+                topGlint.setColorAt(1.0, glintClear);
+                p.fillRect(QRectF(body.left() + 6.0, body.top() + 0.5, body.width() - 12.0, 1.0), topGlint);
+            }
+            p.restore();
+
+            QLinearGradient rimGrad(body.topLeft(), body.bottomRight());
+            rimGrad.setColorAt(0.0, theme.color(this, QStringLiteral("color.titlebar.tab.active.rimStart")));
+            rimGrad.setColorAt(0.5, theme.color(this, QStringLiteral("color.titlebar.tab.active.rimMid")));
+            rimGrad.setColorAt(1.0, theme.color(this, QStringLiteral("color.titlebar.tab.active.rimEnd")));
+            p.setPen(QPen(QBrush(rimGrad), 1));
+            p.drawPath(shape);
+        } else {
+            p.fillPath(shape,
+                       theme.color(this, QStringLiteral("color.titlebar.tab.active.background")));
+            p.setPen(QPen(theme.color(this, QStringLiteral("color.titlebar.tab.active.border")), 1));
+            p.drawPath(shape);
+            p.setPen(QPen(theme.color(this, QStringLiteral("color.border.accent")), 2));
+            p.drawLine(QPointF(kTabRadius + 4, height() - 2),
+                       QPointF(width() - kTabRadius - 4, height() - 2));
+        }
     } else if (m_hovered || isDown()) {
         p.fillPath(shape, theme.color(this, QStringLiteral("color.titlebar.tab.hover")));
     }
@@ -566,6 +614,9 @@ public:
         setObjectName(QStringLiteral("discoveredRadiosPopover"));
         setAttribute(Qt::WA_TranslucentBackground, true);
         setAccessibleName(tr("Saved and nearby radios"));
+        if (glassMenus()) {
+            theme::setContainer(this, QStringLiteral("applet/radios"));   // where the glass keys are
+        }
 
         auto* outer = new QVBoxLayout(this);
         outer->setContentsMargins(0, 0, 0, 0);
@@ -576,8 +627,8 @@ public:
             m_panel,
             QStringLiteral(
                 "#discoveredRadiosPanel {"
-                " background: {{color.background.1}};"
-                " border: 1px solid {{color.border.strong}};"
+                " background: {{color.menu.glass|color.background.1}};"
+                " border: 1px solid {{color.menu.edge|color.border.strong}};"
                 " border-radius: 10px; }"));
         outer->addWidget(m_panel);
 
@@ -613,11 +664,11 @@ QString rowStyleTemplate()
         " padding: 6px 10px;"
         " border: none;"
         " border-radius: 6px;"
-        " background: {{color.background.1}};"
-        " color: {{color.text.primary}}; }"
-        "QPushButton:hover  { background: {{color.background.2}}; }"
-        "QPushButton:pressed { background: {{color.background.0}}; }"
-        "QPushButton:focus  { border: 1px solid {{color.border.accent}}; }");
+        " background: {{color.tile.clear|color.background.1}};"
+        " color: {{color.tile.ink|color.text.primary}}; }"
+        "QPushButton:hover  { background: {{color.tile.keyHover|color.background.2}}; }"
+        "QPushButton:pressed { background: {{color.tile.on|color.background.0}}; }"
+        "QPushButton:focus  { border: 1px solid {{color.tile.accent|color.border.accent}}; }");
 }
 
 } // namespace
@@ -1292,8 +1343,8 @@ void RadioTabBar::showDiscoveryPopover()
     heading->setObjectName(QStringLiteral("discoveredRadiosHeading"));
     ThemeManager::instance().applyStyleSheet(
         heading,
-        QStringLiteral("QLabel { color: {{color.text.secondary}};"
-                       " background: {{color.background.1}};"
+        QStringLiteral("QLabel { color: {{color.tile.accent|color.text.secondary}};"
+                       " background: {{color.tile.clear|color.background.1}};"
                        " padding: 4px 10px 2px 10px; font-size: 10px;"
                        " font-weight: bold; }"));
     rows->addWidget(heading);
@@ -1304,9 +1355,9 @@ void RadioTabBar::showDiscoveryPopover()
     search->setPlaceholderText(tr("Search name, address, or status"));
     search->setClearButtonEnabled(true);
     ThemeManager::instance().applyStyleSheet(search, QStringLiteral(
-        "QLineEdit { background: {{color.background.0}}; color: {{color.text.primary}};"
-        " border: 1px solid {{color.border.strong}}; border-radius: 4px; padding: 7px; }"
-        "QLineEdit:focus { border-color: {{color.border.accent}}; }"));
+        "QLineEdit { background: {{color.tile.field|color.background.0}}; color: {{color.tile.ink|color.text.primary}};"
+        " border: 1px solid {{color.tile.lineHi|color.border.strong}}; border-radius: 4px; padding: 7px; }"
+        "QLineEdit:focus { border-color: {{color.tile.accent|color.border.accent}}; }"));
     rows->addWidget(search);
 
     auto* scroller = new QScrollArea(popover->panel());
@@ -1315,8 +1366,19 @@ void RadioTabBar::showDiscoveryPopover()
     scroller->setFrameShape(QFrame::NoFrame);
     scroller->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* list = new QWidget(scroller);
-    ThemeManager::instance().applyStyleSheet(list, QStringLiteral(
-        "QWidget { background: {{color.background.1}}; }"));
+    list->setObjectName(QStringLiteral("radioSwitcherList"));
+    if (glassMenus()) {
+        // By name: a tooltip takes the sheets above its widget, and needs a ground.
+        // The window's own sheet would fill the unnamed ones in between.
+        ThemeManager::instance().applyStyleSheet(scroller, QStringLiteral(
+            "#radioSwitcherScroller, #radioSwitcherScroller > QWidget,"
+            " #radioSwitcherList, #radioSwitcherList > QWidget { background: transparent; }")
+            + canonScrollBarRules());
+        scroller->viewport()->setAutoFillBackground(false);
+    } else {
+        ThemeManager::instance().applyStyleSheet(list, QStringLiteral(
+            "QWidget { background: {{color.background.1}}; }"));
+    }
     auto* listLayout = new QVBoxLayout(list);
     listLayout->setContentsMargins(0, 0, 0, 0);
     listLayout->setSpacing(4);
@@ -1326,7 +1388,8 @@ void RadioTabBar::showDiscoveryPopover()
     auto* empty = new QLabel(tr("No matching radios"), list);
     empty->setObjectName(QStringLiteral("radioSwitcherEmpty"));
     ThemeManager::instance().applyStyleSheet(empty, QStringLiteral(
-        "QLabel { background: {{color.background.1}}; color: {{color.text.secondary}}; padding: 10px; }"));
+        "QLabel { background: {{color.tile.clear|color.background.1}};"
+        " color: {{color.tile.muted|color.text.secondary}}; padding: 10px; }"));
     listLayout->addWidget(empty);
 
     QList<RadioTabEntry> entries = m_discovered;
@@ -1385,10 +1448,10 @@ void RadioTabBar::showDiscoveryPopover()
         actions->setPopupMode(QToolButton::InstantPopup);
         actions->setFixedSize(72, 36);
         ThemeManager::instance().applyStyleSheet(actions, QStringLiteral(
-            "QToolButton { background: {{color.background.1}}; color: {{color.text.primary}};"
-            " border: 1px solid {{color.border.strong}}; border-radius: 4px; padding: 4px; }"
-            "QToolButton:hover { background: {{color.background.2}}; }"
-            "QToolButton:focus { border-color: {{color.border.accent}}; }"));
+            "QToolButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.primary}};"
+            " border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: 4px; padding: 4px; }"
+            "QToolButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
+            "QToolButton:focus { border-color: {{color.tile.accent|color.border.accent}}; }"));
         QMenu* menu = createRadioMenu(entry, actions);
         actions->setMenu(menu);
         rowLayout->addWidget(actions);
@@ -1417,8 +1480,10 @@ void RadioTabBar::showDiscoveryPopover()
     auto* separator = new QFrame(popover->panel());
     separator->setFrameShape(QFrame::HLine);
     ThemeManager::instance().applyStyleSheet(
-        separator, QStringLiteral("QFrame { color: {{color.border.strong}};"
-                                  " max-height: 1px; }"));
+        separator, glassMenus()
+            ? QStringLiteral("QFrame { border: none; background: {{color.menu.separator}}; max-height: 1px; }")
+            : QStringLiteral("QFrame { color: {{color.border.strong}};"
+                             " max-height: 1px; }"));
     rows->addWidget(separator);
 
     auto* manual = new QPushButton(tr("Locations and connections\u2026"),

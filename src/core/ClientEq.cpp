@@ -525,6 +525,24 @@ void ClientEq::computeCoefficients(Runtime& runtime) noexcept
     }
 }
 
+void ClientEq::copyLiveFrom(const ClientEq& source) noexcept
+{
+    EqLive live;
+    if (source.readLive(live)) {
+        m_live.publish(live);
+    }
+}
+
+void ClientEq::keepLive(std::array<float, EqLive::kSamples>& ring, const float* interleaved,
+                        int frames, int channels) const noexcept
+{
+    for (int f = std::max(0, frames - EqLive::kSamples); f < frames; ++f) {
+        ring[(m_liveScratch.frames + static_cast<std::uint32_t>(f)) % EqLive::kSamples] =
+            channels == 2 ? 0.5f * (interleaved[f * 2] + interleaved[f * 2 + 1])
+                          : interleaved[f];
+    }
+}
+
 void ClientEq::process(float* interleaved, int frames, int channels) noexcept
 {
     if (!m_enabled.load(std::memory_order_acquire)) return;
@@ -570,6 +588,8 @@ void ClientEq::process(float* interleaved, int frames, int channels) noexcept
             computeCoefficients(rt);
         }
     }
+
+    keepLive(m_liveScratch.input, interleaved, frames, channels);
 
     // Process — per-sample, cascade all active enabled bands and all of
     // their cascade sections.  Direct Form II Transposed biquad per section:
@@ -629,6 +649,15 @@ void ClientEq::process(float* interleaved, int frames, int channels) noexcept
         for (int i = 0; i < totalSamples; ++i) {
             interleaved[i] *= gain;
         }
+    }
+
+    keepLive(m_liveScratch.output, interleaved, frames, channels);
+    m_liveScratch.frames += static_cast<std::uint32_t>(frames);
+    m_liveUnpublished += frames;
+    if (m_liveUnpublished >= static_cast<int>(sampleRate() / 100.0)) {
+        m_liveUnpublished = 0;
+        m_liveScratch.rate = static_cast<float>(sampleRate());
+        m_live.publish(m_liveScratch);
     }
 }
 

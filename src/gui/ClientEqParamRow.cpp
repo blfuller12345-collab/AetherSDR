@@ -1,4 +1,5 @@
 #include "ClientEqParamRow.h"
+#include "core/ThemeManager.h"
 #include "ClientEqCurveWidget.h"
 
 #include <QDoubleValidator>
@@ -10,9 +11,11 @@
 #include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <algorithm>
+#include <array>
 
 namespace AetherSDR {
 
@@ -78,7 +81,7 @@ public:
         // Equal-stretch column — width is set by the parent row splitting
         // its canvas-width across all 8 slots so icon column i aligns
         // with the param column below it.
-        setMinimumWidth(70);
+        setMinimumWidth(row->m_colors ? 30 : 70);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setCursor(Qt::PointingHandCursor);
         // The host panel's open `QWidget { background }` rule
@@ -86,10 +89,14 @@ public:
         // bleeding upward over the canvas's band-plan strip.  Make
         // the column itself transparent so only the labels show.
         setAttribute(Qt::WA_StyledBackground, false);
-        setStyleSheet("background: transparent;");
+        ThemeManager::instance().applyStyleSheet(this, "background: transparent;");
 
         auto* layout = new QVBoxLayout(this);
-        layout->setContentsMargins(4, 2, 4, 2);
+        if (row->m_colors) {
+            layout->setContentsMargins(0, 0, 0, 0);
+        } else {
+            layout->setContentsMargins(4, 2, 4, 2);
+        }
         layout->setSpacing(0);
 
         m_freqEdit = new QLineEdit;
@@ -100,6 +107,10 @@ public:
         m_qEdit->setAccessibleName(ClientEqParamRow::tr("Band %1 Q").arg(bandIdx + 1));
         for (auto* le : { m_freqEdit, m_gainEdit, m_qEdit }) {
             le->setAlignment(Qt::AlignCenter);
+            if (row->m_colors) {
+                le->setMinimumWidth(0);
+                le->setTextMargins(-3, 0, -3, 0);
+            }
             le->setFrame(false);
             le->installEventFilter(this);
         }
@@ -121,11 +132,11 @@ public:
                 [this] { commit(Field::Q); m_qEdit->clearFocus(); });
 
         connect(m_freqEdit, &QLineEdit::editingFinished, this,
-                [this] { commit(Field::Freq); });
+                [this] { if (!waiting(m_freqEdit)) commit(Field::Freq); });
         connect(m_gainEdit, &QLineEdit::editingFinished, this,
-                [this] { commit(Field::Gain); });
+                [this] { if (!waiting(m_gainEdit)) commit(Field::Gain); });
         connect(m_qEdit, &QLineEdit::editingFinished, this,
-                [this] { commit(Field::Q); });
+                [this] { if (!waiting(m_qEdit)) commit(Field::Q); });
 
         applyStyle();
         refreshValues();
@@ -144,13 +155,22 @@ public:
         if (!m_eq) return;
         const auto bp = m_eq->band(m_bandIdx);
         // Don't fight an active edit — leave the focused field alone.
-        auto safeSet = [](QLineEdit* le, const QString& text) {
-            if (le->hasFocus()) return;
+        auto safeSet = [this](QLineEdit* le, const QString& text) {
+            if (le->hasFocus() || waiting(le)) return;
+            m_shown[static_cast<std::size_t>(fieldOf(le))] = text;
             QSignalBlocker b(le);
             le->setText(text);
         };
-        safeSet(m_freqEdit, formatFreq(bp.freqHz));
-        safeSet(m_gainEdit, formatGain(bp.gainDb));
+        // Where the column is too narrow for the units, without them.
+        const bool narrow = m_row->m_narrow;
+        safeSet(m_freqEdit, narrow && bp.freqHz >= 1000.0f
+                ? QString::number(static_cast<double>(bp.freqHz) / 1000.0, 'f', 1) + QLatin1Char('k')
+                : narrow ? QString::number(qRound(bp.freqHz))
+                : m_row->m_tight && bp.freqHz >= 10000.0f
+                ? QString::number(static_cast<double>(bp.freqHz) / 1000.0, 'f', 1) + QLatin1String(" kHz")
+                : formatFreq(bp.freqHz));
+        safeSet(m_gainEdit, narrow ? QString::asprintf("%+.1f", static_cast<double>(bp.gainDb))
+                                   : formatGain(bp.gainDb));
         safeSet(m_qEdit,    formatQ(bp.q));
         m_bandEnabled = bp.enabled;
         // HP/LP slope bands have no gain — fade the gain edit and make
@@ -184,6 +204,9 @@ protected:
             if (m_row) emit m_row->bandSelected(m_bandIdx);
             // Replace the formatted display with the bare number so the
             // user types just digits — no need to retype "kHz" / "dB".
+            if (le->isModified()) {
+                return QWidget::eventFilter(obj, ev);   // back in the window: type on
+            }
             QSignalBlocker b(le);
             if (m_eq) {
                 const auto bp = m_eq->band(m_bandIdx);
@@ -196,16 +219,17 @@ protected:
             }
             le->selectAll();
         } else if (ev->type() == QEvent::FocusOut) {
-            // Restore the formatted display.  commit() may have already
-            // fired via editingFinished — refreshValues() is a no-op for
-            // the still-focused field, so we call it here for both the
-            // commit and the cancel paths.
+            // This runs before editingFinished, so a typed value is taken
+            // here, before the formatted display replaces it.
+            if (le->isModified() && !waiting(le)) {
+                commit(fieldOf(le));
+            }
             refreshValues();
         } else if (ev->type() == QEvent::KeyPress) {
             auto* ke = static_cast<QKeyEvent*>(ev);
             if (ke->key() == Qt::Key_Escape) {
                 QSignalBlocker b(le);   // suppress editingFinished commit
-                refreshValues();
+                le->setModified(false);   // and the one on focus-out
                 le->clearFocus();
                 return true;
             }
@@ -224,7 +248,9 @@ protected:
         if (!m_selected) return;
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        QColor accent = ClientEqCurveWidget::bandColor(m_bandIdx);
+        const QColor accent = m_row->m_colors
+            ? m_row->m_colors->band[static_cast<std::size_t>(m_bandIdx)]
+            : ClientEqCurveWidget::bandColor(m_bandIdx);
         QPen pen(accent);
         pen.setWidthF(1.2);
         p.setPen(pen);
@@ -239,6 +265,18 @@ protected:
 private:
     enum class Field { Freq, Gain, Q };
 
+    Field fieldOf(const QLineEdit* le) const
+    {
+        return le == m_freqEdit ? Field::Freq : le == m_gainEdit ? Field::Gain : Field::Q;
+    }
+
+    // Half typed when another window or a menu took the focus: the text stays
+    // for when it comes back.
+    bool waiting(const QLineEdit* le) const
+    {
+        return le->isModified() && !le->hasFocus() && window()->focusWidget() == le;
+    }
+
     void commit(Field field)
     {
         if (!m_eq) return;
@@ -249,6 +287,12 @@ private:
         QLineEdit* le = (field == Field::Freq) ? m_freqEdit
                        : (field == Field::Gain) ? m_gainEdit
                                                 : m_qEdit;
+        // The display is rounded: taking it back would change the band.
+        if (!le->isModified() && le->text() == m_shown[static_cast<std::size_t>(field)]) {
+            s_committing = false;
+            return;
+        }
+        le->setModified(false);   // taken once
         const auto bp = m_eq->band(m_bandIdx);
         const bool isSlope = (bp.type == ClientEq::FilterType::LowPass
                            || bp.type == ClientEq::FilterType::HighPass);
@@ -304,36 +348,59 @@ private:
             accent.setAlphaF(0.35f);
             qCol.setAlphaF(0.35f);
         }
+        // What a value looks like while it is edited, and marked.
+        const ThemeManager& theme = ThemeManager::instance();
+        QString editing = QStringLiteral("background: %1; border: 1px solid %2;")
+                              .arg(theme.color(this, QStringLiteral("color.background.0")).name(),
+                                   theme.color(this, QStringLiteral("color.accent")).name());
+        QString marking = QStringLiteral("selection-background-color: %1;")
+                              .arg(theme.color(this, QStringLiteral("color.accent.dim")).name());
+        if (const std::optional<EqRowColors>& colors = m_row->m_colors) {
+            accent = m_bandEnabled ? colors->band[static_cast<std::size_t>(m_bandIdx)]
+                                   : colors->off;
+            qCol = m_bandEnabled ? colors->ink : colors->off;
+            editing = QStringLiteral("color: %1; background: %2; border: 1px solid %3;")
+                          .arg(colors->ink.name(), colors->field.name(), colors->focus.name());
+            marking = QStringLiteral("selection-background-color: %1; selection-color: %2;")
+                          .arg(colors->focus.name(), colors->field.name());
+        }
         const QString accentName = accent.name(QColor::HexArgb);
         const QString qColName   = qCol.name(QColor::HexArgb);
         // Borderless line edits that look exactly like the previous
         // QLabels until focused; subtle dark inset + cyan border on
         // focus to indicate edit mode (matches ClientCompKnob).
-        const QString freqStyle = QString(
+        QString freqStyle = QString(
             "QLineEdit { color: %1; font-size: 10px; font-weight: bold;"
             " background: transparent; border: 1px solid transparent;"
             " border-radius: 2px; padding: 0;"
-            " selection-background-color: #0070c0; }"
-            "QLineEdit:focus { background: #0a0a18; border: 1px solid #00b4d8; }"
-            ).arg(accentName);
-        const QString gainStyle = QString(
+            " %3 }"
+            "QLineEdit:focus { %2 }"
+            ).arg(accentName, editing, marking);
+        QString gainStyle = QString(
             "QLineEdit { color: %1; font-size: 12px; font-weight: bold;"
             " background: transparent; border: 1px solid transparent;"
             " border-radius: 2px; padding: 1px 0;"
-            " selection-background-color: #0070c0; }"
-            "QLineEdit:focus { background: #0a0a18; border: 1px solid #00b4d8; }"
-            "QLineEdit:read-only { color: %2; }"
-            ).arg(accentName, accentName);
+            " %3 }"
+            "QLineEdit:focus { %2 }"
+            "QLineEdit:read-only { color: %1; }"
+            ).arg(accentName, editing, marking);
         const QString qStyle = QString(
             "QLineEdit { color: %1; font-size: 10px;"
             " background: transparent; border: 1px solid transparent;"
             " border-radius: 2px; padding: 0;"
-            " selection-background-color: #0070c0; }"
-            "QLineEdit:focus { background: #0a0a18; border: 1px solid #00b4d8; }"
-            ).arg(qColName);
-        m_freqEdit->setStyleSheet(freqStyle);
-        m_gainEdit->setStyleSheet(gainStyle);
-        m_qEdit->setStyleSheet(qStyle);
+            " %3 }"
+            "QLineEdit:focus { %2 }"
+            ).arg(qColName, editing, marking);
+        if (m_row->m_colors) {
+            freqStyle.replace(QLatin1String("font-size: 10px"), QLatin1String("font-size: 9px"));
+            gainStyle.replace(QLatin1String("font-size: 12px"),
+                              m_row->m_tight ? QLatin1String("font-size: 10px")
+                                             : QLatin1String("font-size: 11px"));
+            gainStyle.replace(QLatin1String("padding: 1px 0"), QLatin1String("padding: 0"));
+        }
+        ThemeManager::instance().applyStyleSheet(m_freqEdit, freqStyle);
+        ThemeManager::instance().applyStyleSheet(m_gainEdit, gainStyle);
+        ThemeManager::instance().applyStyleSheet(m_qEdit, qStyle);
     }
 
     int   m_bandIdx{0};
@@ -344,6 +411,7 @@ private:
     QLineEdit* m_freqEdit{nullptr};
     QLineEdit* m_gainEdit{nullptr};
     QLineEdit* m_qEdit{nullptr};
+    std::array<QString, 3> m_shown;   // what each field displays, by Field
 };
 
 ClientEqParamRow::ClientEqParamRow(QWidget* parent) : QWidget(parent)
@@ -363,7 +431,7 @@ ClientEqParamRow::ClientEqParamRow(QWidget* parent) : QWidget(parent)
     // rule doesn't bleed dark fill over the canvas's band-plan strip
     // sitting just above this row.
     setAttribute(Qt::WA_StyledBackground, false);
-    setStyleSheet("background: transparent;");
+    ThemeManager::instance().applyStyleSheet(this, "background: transparent;");
     // Three stacked readings -- frequency, gain, Q -- and at 58 the middle one
     // sat hard against both neighbours with its descenders touching. 66 gives
     // each line its leading back.
@@ -374,6 +442,39 @@ void ClientEqParamRow::setEq(ClientEq* eq)
 {
     m_eq = eq;
     refresh();
+}
+
+void ClientEqParamRow::setColors(const EqRowColors& colors)
+{
+    if (m_colors != colors) {
+        m_colors = colors;
+        // Under the icons, cell for cell, at any width.
+        m_layout->setContentsMargins(0, 0, 0, 0);
+        m_layout->setSpacing(4);
+        refresh();
+        updateNarrow();
+    }
+}
+
+void ClientEqParamRow::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    updateNarrow();
+}
+
+void ClientEqParamRow::updateNarrow()
+{
+    // Per band: "+10.0 dB" fits at its full size, and at all.
+    constexpr int kFullWidth = 54;
+    constexpr int kUnitsWidth = 48;
+    const int bands = m_colors && m_eq ? m_eq->activeBandCount() : 0;
+    const bool narrow = width() < bands * kUnitsWidth;
+    const bool tight = !narrow && width() < bands * kFullWidth;
+    if (m_narrow != narrow || m_tight != tight) {
+        m_narrow = narrow;
+        m_tight = tight;
+        refreshValues();
+    }
 }
 
 void ClientEqParamRow::setSelectedBand(int idx)
@@ -417,6 +518,7 @@ void ClientEqParamRow::rebuild()
     }
 
     if (!m_eq) return;
+    updateNarrow();
 
     // Full-width row with N equal-stretch columns — no side stretches.
     // Column i occupies the same horizontal slot as IconRow icon i so

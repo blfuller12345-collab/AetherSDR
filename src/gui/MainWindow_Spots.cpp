@@ -4,6 +4,7 @@
 // Runs once at construction.
 
 #include "MainWindow.h"
+#include "models/PathForecastLayerModel.h"
 
 #include "AppletPanel.h"
 #include "MainWindowHelpers.h"
@@ -20,6 +21,7 @@
 #ifdef HAVE_MQTT
 #include "MqttApplet.h"
 #include "core/MqttAntennaAlias.h"
+#include "core/MqttRotorHeading.h"
 #include "core/MqttSettings.h"
 #include "core/MqttSpotSelected.h"
 #endif
@@ -79,6 +81,8 @@ void MainWindow::wireSpotSubsystem()
     m_eibiClient = new EibiClient;
     m_n1mmSpotClient = new N1MMSpotClient;
     m_wsprFeed = new WsprSpotFeed(this);
+    // Keeps the operator's report history also while AetherMap is closed.
+    m_pathForecast = new PathForecastLayerModel(&m_radioModel, this);
     m_ft8Feed = new Ft8SpotFeed(this);
 #ifdef HAVE_WEBSOCKETS
     m_freedvClient = new FreeDvClient;
@@ -95,11 +99,15 @@ void MainWindow::wireSpotSubsystem()
                          const QString& user, const QString& pass,
                          const QStringList& topics,
                          bool useTls, const QString& caFile) {
+        m_mqttHeading->clear();
         m_mqttClient->setSubscriptions(mqttSubscriptionTopics(topics));
         m_mqttClient->connectToBroker(host, port, user, pass, useTls, caFile);
     });
     connect(m_appletPanel->mqttApplet(), &MqttApplet::disconnectRequested,
-            this, [this] { m_mqttClient->disconnect(); });
+            this, [this] {
+        m_mqttClient->disconnect();  // says nothing itself
+        m_mqttHeading->clear();
+    });
     connect(m_appletPanel->mqttApplet(), &MqttApplet::settingsRequested,
             this, &MainWindow::showMqttSettingsDialog);
     m_appletPanel->mqttApplet()->restoreConnectionState();
@@ -224,6 +232,15 @@ void MainWindow::wireSpotSubsystem()
         if (topic == QString::fromLatin1(kAprsWeatherTopic)) { takeDigiWeather(payload); }
         if (topic == QString::fromLatin1(kDigiPermitTopic)) { takeDigiPermit(payload); }
     });
+    // aethersdr/rotor/heading → the beam heading ESC settings are kept by.
+    connect(m_mqttClient, &MqttClient::messageReceived,
+            this, [this](const QString& topic, const QByteArray& payload) {
+        if (topic == kRotorHeadingTopic && !m_mqttHeading->receive(payload)) {
+            qCWarning(lcMqtt) << "rotor/heading ignored: no heading in the message";
+        }
+    });
+    // Without the broker nobody says when the beam turns.
+    connect(m_mqttClient, &MqttClient::disconnected, this, [this] { m_mqttHeading->clear(); });
 
     // aethersdr/cw/transmit → CWX keyer.
     // Payload: {"text":"de k5ptb","speed_wpm":28,"pitch_hz":600}

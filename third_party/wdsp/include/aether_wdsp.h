@@ -417,6 +417,9 @@ void SetTXACFCOMPprofile(int channel, int nfreqs, double* F, double* G, double* 
 void SetTXACFCOMPPrecomp(int channel, double precomp);
 void SetTXACFCOMPPeqRun(int channel, int run);
 void SetTXACFCOMPPrePeq(int channel, double prepeq);
+// The CFC gain reduction at 1025 points from 0 Hz to Nyquist; *ready is 0
+// until a new analysis frame has been computed. Test seam only.
+void GetTXACFCOMPDisplayCompression(int channel, double* comp_values, int* ready);
 void SetTXACompressorRun(int channel, int run);
 void SetTXACompressorGain(int channel, double gain);
 // Patch 25: 1 = the compressor acts as at unity gain below its clip (no gain,
@@ -461,6 +464,28 @@ enum AetherWdspTxMeter
     AETHER_WDSP_TXA_OUT_PK = 15
 };
 double GetTXAMeter(int channel, int meterType);
+
+// ── AGC block on its own (wcpAGC.c, wcpAGC.h) ─────────────────────────────
+//
+// Used by WcpAgc only. Takes a handle and touches neither ch[] nor rxa[]/txa[],
+// so it runs outside any channel, and it plans no FFT. No lock anywhere: the
+// caller keeps the setters and xwcpagc() apart. in and out hold io_buffsize
+// interleaved I/Q doubles; pmode 0 takes the larger of |I| and |Q| as the
+// level, 1 their envelope. mode 0 is a fixed gain. The gain pointer is to
+// volts / out_target, not to the gain applied.
+typedef struct _wcpagc* WCPAGC;
+WCPAGC create_wcpagc(int run, int mode, int pmode, double* in, double* out,
+                     int io_buffsize, int sample_rate, double tau_attack,
+                     double tau_decay, int n_tau, double max_gain, double var_gain,
+                     double fixed_gain, double max_input, double out_targ,
+                     double tau_fast_backaverage, double tau_fast_decay,
+                     double pop_ratio, int hang_enable, double tau_hang_backmult,
+                     double hangtime, double hang_thresh, double tau_hang_decay);
+void destroy_wcpagc(WCPAGC a);
+void flush_wcpagc(WCPAGC a);
+void xwcpagc(WCPAGC a);
+void setMaxGain_wcpagc(WCPAGC a, double max_gain);
+double* getGainPtr_wcpagc(WCPAGC a);
 
 // ── Neural Noise Reduction (NNR, nnr.c — new in WDSP 2.10) ────────────────
 //

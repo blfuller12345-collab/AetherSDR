@@ -1,4 +1,6 @@
 #include "SpectrumOverlayMenu.h"
+#include "GlassColorDialog.h"
+#include "PanMenuGlass.h"
 #include "FrontEndOverloadIndicator.h"
 #include "core/TxKeyingMarker.h"
 #include "ActivePlanBand.h"
@@ -275,11 +277,12 @@ static void applyPanelStyle(QWidget* panel, const QString& objectName)
 {
     panel->setObjectName(objectName);
     panel->setAttribute(Qt::WA_NoMousePropagation);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(
+    panmenu::skin(
         panel,
         QStringLiteral("QWidget#%1 { background: rgba(15, 15, 26, 220); "
                        "border: 1px solid {{color.background.2}}; border-radius: 3px; }")
-            .arg(objectName));
+            .arg(objectName),
+        QStringLiteral("QWidget#%1 { background: transparent; border: none; }").arg(objectName));
 }
 
 // Transparent, object-name-scoped style for bare containers inside a panel
@@ -288,13 +291,13 @@ static void applyPanelStyle(QWidget* panel, const QString& objectName)
 // labels. QWidget# even for the QScrollArea: the name already pins one widget.
 // `childRules` styles the row's children through this one call (already scoped).
 static void applyTransparentStyle(QWidget* widget, const QString& objectName,
-                                  const QString& childRules = {})
+                                  const QString& childRules = {},
+                                  const QString& glassChildRules = {})
 {
     widget->setObjectName(objectName);
-    widget->setStyleSheet(
-        QStringLiteral("QWidget#%1 { background: transparent; border: none; }")
-            .arg(objectName)
-        + childRules);
+    const QString own =
+        QStringLiteral("QWidget#%1 { background: transparent; border: none; }").arg(objectName);
+    panmenu::skin(widget, own + childRules, own + glassChildRules);
 }
 
 static const QString kLabelStyle =
@@ -341,7 +344,7 @@ static QPushButton* makeMenuBtn(const QString& text, QWidget* parent)
 {
     auto* btn = new QPushButton(text, parent);
     btn->setFixedSize(BTN_W, BTN_H);
-    btn->setStyleSheet(kMenuBtnNormal);
+    panmenu::skin(btn, kMenuBtnNormal, panmenu::keySheet(11));
     return btn;
 }
 
@@ -394,11 +397,11 @@ SpectrumOverlayMenu::SpectrumOverlayMenu(QWidget* parent)
     // Toggle button (arrow)
     m_toggleBtn = new QPushButton(this);
     m_toggleBtn->setFixedSize(BTN_W, BTN_H);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_toggleBtn, "QPushButton { background: rgba(20, 30, 45, 240); "
+    panmenu::skin(m_toggleBtn, "QPushButton { background: rgba(20, 30, 45, 240); "
         "border: 1px solid rgba(255, 255, 255, 40); border-radius: 2px; "
         "color: {{color.text.primary}}; font-size: 13px; font-weight: bold; }"
         "QPushButton:hover { background: rgba(0, 112, 192, 180); "
-        "border: 1px solid {{color.accent.dim}}; }");
+        "border: 1px solid {{color.accent.dim}}; }", panmenu::keySheet(13));
     connect(m_toggleBtn, &QPushButton::clicked, this, &SpectrumOverlayMenu::toggle);
 
     // Menu buttons — Band, ANT, DSP handled specially (sub-panels)
@@ -490,6 +493,15 @@ SpectrumOverlayMenu::SpectrumOverlayMenu(QWidget* parent)
 
     updateLayout();
 
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
+        m_card.reset();
+        for (QWidget* root : {static_cast<QWidget*>(this), m_bandPanel, m_xvtrPanel, m_antPanel,
+                              m_daxPanel, m_displayPanel}) {
+            panmenu::reskin(root);
+        }
+        update();
+    });
+
     // Inspector coverage — every button + sub-panel inside the overlay
     // menu paints via applyStyleSheet, so child widgets are tracked
     // individually.  Declare the same token set on the overlay menu
@@ -502,6 +514,14 @@ SpectrumOverlayMenu::SpectrumOverlayMenu(QWidget* parent)
         "color.accent", "color.accent.bright", "color.accent.dim",
         "color.border.subtle", "color.border.strong",
     });
+}
+
+void SpectrumOverlayMenu::paintEvent(QPaintEvent* event)
+{
+    // One pane behind the whole strip; flat themes show only its buttons.
+    if (!m_card.paint(this)) {
+        QWidget::paintEvent(event);
+    }
 }
 
 void SpectrumOverlayMenu::raiseAll()
@@ -527,7 +547,7 @@ void SpectrumOverlayMenu::setMemories(const QMap<int, MemoryEntry>& memories, bo
 
 void SpectrumOverlayMenu::buildBandPanel()
 {
-    m_bandPanel = new QWidget(parentWidget());
+    m_bandPanel = new panmenu::GlassPanel(parentWidget());
     applyPanelStyle(m_bandPanel, QStringLiteral("bandPanel"));
     m_bandPanel->hide();
 
@@ -555,7 +575,7 @@ void SpectrumOverlayMenu::buildBandPanel()
 
             auto* btn = new QPushButton(BAND_GRID[idx].label, m_bandPanel);
             btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-            ThemeManager::instance().applyStyleSheet(btn, kBandBtnStyle);
+            panmenu::skin(btn, kBandBtnStyle, panmenu::bandKeySheet());
 
             QString bandName = QString::fromLatin1(BAND_GRID[idx].bandName);
             double freq = BAND_GRID[idx].freqMhz;
@@ -591,7 +611,7 @@ void SpectrumOverlayMenu::buildBandPanel()
 
 void SpectrumOverlayMenu::buildAntPanel()
 {
-    m_antPanel = new QWidget(parentWidget());
+    m_antPanel = new panmenu::GlassPanel(parentWidget());
     applyPanelStyle(m_antPanel, QStringLiteral("antPanel"));
     m_antPanel->hide();
 
@@ -606,12 +626,12 @@ void SpectrumOverlayMenu::buildAntPanel()
     auto* antRow = new QHBoxLayout;
     antRow->setSpacing(4);
     auto* antLabel = new QLabel("RX ANT:");
-    antLabel->setStyleSheet(kLabelStyle);
+    panmenu::skin(antLabel, kLabelStyle, panmenu::labelSheet(10, true));
     antLabel->setFixedWidth(kLabelW);
     antRow->addWidget(antLabel);
     m_rxAntCmb = new GuardedComboBox;
     m_rxAntCmb->setObjectName(QStringLiteral("panRxAntennaCombo"));
-    AetherSDR::applyComboStyle(m_rxAntCmb);
+    panmenu::skinCombo(m_rxAntCmb);
     // A refresh skipped while the list is open is replayed when it closes.
     m_rxAntCmb->view()->installEventFilter(this);
     antRow->addWidget(m_rxAntCmb, 1);
@@ -723,18 +743,18 @@ void SpectrumOverlayMenu::buildAntPanel()
     loopRow->setContentsMargins(0, 0, 0, 0);
     loopRow->setSpacing(4);
     auto* loopLabel = new QLabel("Loop:");
-    loopLabel->setStyleSheet(kLabelStyle);
+    panmenu::skin(loopLabel, kLabelStyle, panmenu::labelSheet(10, true));
     loopLabel->setFixedWidth(kLabelW);
     loopRow->addWidget(loopLabel);
     m_loopABtn = new QPushButton("LoopA");
     m_loopABtn->setCheckable(true);
     m_loopABtn->setMinimumHeight(22);
-    m_loopABtn->setStyleSheet(loopBtnStyle);
+    panmenu::skin(m_loopABtn, loopBtnStyle, panmenu::keySheet(10));
     loopRow->addWidget(m_loopABtn, 1);
     m_loopBBtn = new QPushButton("LoopB");
     m_loopBBtn->setCheckable(true);
     m_loopBBtn->setMinimumHeight(22);
-    m_loopBBtn->setStyleSheet(loopBtnStyle);
+    panmenu::skin(m_loopBBtn, loopBtnStyle, panmenu::keySheet(10));
     loopRow->addWidget(m_loopBBtn, 1);
     vbox->addWidget(m_loopRow);
 
@@ -773,7 +793,7 @@ void SpectrumOverlayMenu::buildAntPanel()
     auto* gainRow = new QHBoxLayout;
     gainRow->setSpacing(4);
     auto* gainLabel = new QLabel("RF Gain:");
-    gainLabel->setStyleSheet(kLabelStyle);
+    panmenu::skin(gainLabel, kLabelStyle, panmenu::labelSheet(10, true));
     gainLabel->setFixedWidth(kLabelW);
     gainRow->addWidget(gainLabel);
     m_rfGainSlider = new GuardedSlider(Qt::Horizontal);
@@ -784,12 +804,12 @@ void SpectrumOverlayMenu::buildAntPanel()
     m_rfGainSlider->setPageStep(8);
     m_rfGainSlider->setTickInterval(8);
     m_rfGainSlider->setTickPosition(QSlider::TicksBelow);
-    applyPrimarySliderStyle(m_rfGainSlider);
+    panmenu::skinSlider(m_rfGainSlider);
     m_rfGainSlider->setToolTip("RF Gain: −8 to +32 dB (8 dB steps)\n"
                                "Step size is determined by radio hardware.");
     gainRow->addWidget(m_rfGainSlider, 1);
     m_rfGainLabel = new QLabel("0 dB");
-    m_rfGainLabel->setStyleSheet(kLabelStyle);
+    panmenu::skin(m_rfGainLabel, kLabelStyle, panmenu::labelSheet(10, true));
     m_rfGainLabel->setFixedWidth(36);
     m_rfGainLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     gainRow->addWidget(m_rfGainLabel);
@@ -799,14 +819,9 @@ void SpectrumOverlayMenu::buildAntPanel()
     m_autoRfGainCheck = new QCheckBox(QStringLiteral("Auto"));
     m_autoRfGainCheck->setObjectName(QStringLiteral("antennaAutoRfGainCheck"));
     m_autoRfGainCheck->setAccessibleName(QStringLiteral("Automatic RF gain"));
-    // NO STYLESHEET HERE, deliberately. kLabelStyle selects `QLabel`, and a
-    // QCheckBox is not one -- the rule that used to sit here matched nothing
-    // and styled nothing, while still counting against the hardcoded-colour
-    // ratchet, which tracks setStyleSheet CALL SITES rather than colours.
-    // Making this box match the labels beside it needs either a new call site
-    // (which the ratchet refuses) or a rule on an ancestor -- and the ancestors
-    // here are scoped `QWidget#name` on purpose, for the reason
-    // applyTransparentStyle documents. Left to the theme.
+    // Flat themes leave this box to the theme: its ancestors are scoped
+    // `QWidget#name` (see applyTransparentStyle), so no label rule reaches it.
+    panmenu::skin(m_autoRfGainCheck, {}, panmenu::checkSheet(10));
     m_autoRfGainCheck->setToolTip(autoRfGainHelpToolTip());
     m_autoRfGainCheck->setVisible(false);
     gainRow->addWidget(m_autoRfGainCheck);
@@ -888,7 +903,7 @@ void SpectrumOverlayMenu::buildAntPanel()
         row->setContentsMargins(0, 0, 0, 0);
         row->setSpacing(4);
         auto* label = new QLabel(labelText);
-        label->setStyleSheet(kLabelStyle);
+        panmenu::skin(label, kLabelStyle, panmenu::labelSheet(10, true));
         label->setFixedWidth(kLabelW);
         row->addWidget(label);
         auto* btn = new QPushButton(QStringLiteral("OFF"));
@@ -896,7 +911,8 @@ void SpectrumOverlayMenu::buildAntPanel()
         btn->setAccessibleName(a11yName);
         btn->setCheckable(true);
         btn->setFixedHeight(22);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(btn, kFrontEndBtnStyle);
+        panmenu::skin(btn, kFrontEndBtnStyle,
+                      panmenu::keySheet(11, panmenu::Lit::Blue, QStringLiteral("1px 4px")));
         row->addWidget(btn, 1);
         rowWidget->setVisible(false);
         vbox->addWidget(rowWidget);
@@ -938,16 +954,17 @@ void SpectrumOverlayMenu::buildAntPanel()
     m_wnbBtn->setObjectName(QStringLiteral("panWnbBtn"));
     m_wnbBtn->setCheckable(true);
     m_wnbBtn->setFixedSize(48, 22);
-    applyToggleButtonStyle(m_wnbBtn, ToggleTribe::Success);
+    panmenu::skin(m_wnbBtn, primaryToggleButtonStyleTemplate(ToggleTribe::Success),
+                  panmenu::keySheet(11, panmenu::Lit::Green));
     wnbRow->addWidget(m_wnbBtn);
     m_wnbSlider = new GuardedSlider(Qt::Horizontal);
     m_wnbSlider->setObjectName(QStringLiteral("panWnbLevel"));
     m_wnbSlider->setRange(0, 100);
     m_wnbSlider->setValue(50);
-    applyPrimarySliderStyle(m_wnbSlider);
+    panmenu::skinSlider(m_wnbSlider);
     wnbRow->addWidget(m_wnbSlider, 1);
     m_wnbLabel = new QLabel("50");
-    m_wnbLabel->setStyleSheet(kLabelStyle);
+    panmenu::skin(m_wnbLabel, kLabelStyle, panmenu::labelSheet(10, true));
     m_wnbLabel->setFixedWidth(kValueW);
     m_wnbLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     wnbRow->addWidget(m_wnbLabel);
@@ -955,6 +972,8 @@ void SpectrumOverlayMenu::buildAntPanel()
     // row can be hidden as one unit when the radio has no wideband noise
     // blanker. Hiding the button alone would strand its level slider.
     m_wnbRow = new QWidget;
+    m_wnbRow->setObjectName(QStringLiteral("panWnbRow"));
+    panmenu::skin(m_wnbRow, {}, QStringLiteral("QWidget#panWnbRow { background: transparent; }"));
     wnbRow->setContentsMargins(0, 0, 0, 0);
     m_wnbRow->setLayout(wnbRow);
     vbox->addWidget(m_wnbRow);
@@ -977,17 +996,17 @@ void SpectrumOverlayMenu::buildAntPanel()
     m_swrStartBtn = new QPushButton("Start Sweep");
     markTxKeying(m_swrStartBtn);   // runs the sweep → keys TX (#3646)
     m_swrStartBtn->setMinimumHeight(22);
-    m_swrStartBtn->setStyleSheet(sweepBtnStyle);
+    panmenu::skin(m_swrStartBtn, sweepBtnStyle, panmenu::amberKeySheet(10));
     m_swrClearBtn = new QPushButton("Clear Sweep");
     m_swrClearBtn->setMinimumHeight(22);
-    m_swrClearBtn->setStyleSheet(sweepBtnStyle);
+    panmenu::skin(m_swrClearBtn, sweepBtnStyle, panmenu::amberKeySheet(10));
     sweepRow->addWidget(m_swrStartBtn, 1);
     sweepRow->addWidget(m_swrClearBtn, 1);
     vbox->addLayout(sweepRow);
 
     m_swrSaveBtn = new QPushButton("Save CSV");
     m_swrSaveBtn->setMinimumHeight(22);
-    m_swrSaveBtn->setStyleSheet(sweepBtnStyle);
+    panmenu::skin(m_swrSaveBtn, sweepBtnStyle, panmenu::amberKeySheet(10));
     vbox->addWidget(m_swrSaveBtn);
 
     // Optional manual sweep range. Off by default → full-band sweep (unchanged
@@ -996,8 +1015,9 @@ void SpectrumOverlayMenu::buildAntPanel()
     // values are clamped to the in-region band edges receiver-side, so this can
     // only ever narrow the sweep. (#2241)
     m_swrRangeCheck = new QCheckBox("Limit range");
-    m_swrRangeCheck->setStyleSheet(
-        "QCheckBox { color: #ffd070; font-size: 10px; font-weight: bold; }");
+    panmenu::skin(m_swrRangeCheck,
+        "QCheckBox { color: #ffd070; font-size: 10px; font-weight: bold; }",
+        panmenu::checkSheet(10, true));
     vbox->addWidget(m_swrRangeCheck);
 
     auto* rangeRow = new QHBoxLayout;
@@ -1013,15 +1033,15 @@ void SpectrumOverlayMenu::buildAntPanel()
         spin->setDecimals(3);
         spin->setSingleStep(0.001);
         spin->setSuffix(" MHz");
-        spin->setStyleSheet(spinStyle);
+        panmenu::skin(spin, spinStyle, panmenu::amberFieldSheet(10));
         spin->setEnabled(false);
         return spin;
     };
     const QString freqRangeLabelStyle = "QLabel { color: #b0a080; font-size: 10px; }";
     auto* fromLabel = new QLabel("From");
-    fromLabel->setStyleSheet(freqRangeLabelStyle);
+    panmenu::skin(fromLabel, freqRangeLabelStyle, panmenu::amberLabelSheet(10));
     auto* toLabel = new QLabel("To");
-    toLabel->setStyleSheet(freqRangeLabelStyle);
+    panmenu::skin(toLabel, freqRangeLabelStyle, panmenu::amberLabelSheet(10));
     m_swrLowSpin = makeFreqSpin();
     m_swrHighSpin = makeFreqSpin();
     rangeRow->addWidget(fromLabel);
@@ -1540,7 +1560,7 @@ void SpectrumOverlayMenu::syncAntPanel()
 
 void SpectrumOverlayMenu::buildDaxPanel()
 {
-    m_daxPanel = new QWidget(parentWidget());
+    m_daxPanel = new panmenu::GlassPanel(parentWidget());
     applyPanelStyle(m_daxPanel, QStringLiteral("daxPanel"));
     m_daxPanel->hide();
 
@@ -1551,11 +1571,12 @@ void SpectrumOverlayMenu::buildDaxPanel()
     auto* iqRow = new QHBoxLayout;
     iqRow->setSpacing(4);
     auto* iqLbl = new QLabel("IQ Ch");
-    iqLbl->setStyleSheet(kLabelStyle);
+    panmenu::skin(iqLbl, kLabelStyle, panmenu::labelSheet(10, true));
     iqRow->addWidget(iqLbl);
     m_daxIqCmb = new GuardedComboBox;
+    m_daxIqCmb->setObjectName(QStringLiteral("panDaxIqChannel"));
     m_daxIqCmb->addItems({"None", "1", "2", "3", "4"});
-    AetherSDR::applyComboStyle(m_daxIqCmb);
+    panmenu::skinCombo(m_daxIqCmb);
     iqRow->addWidget(m_daxIqCmb, 1);
     vb->addLayout(iqRow);
 
@@ -1573,11 +1594,12 @@ void SpectrumOverlayMenu::buildDaxPanel()
     m_wfmBtn->setToolTip(
         tr("Software FM demodulator (DAX IQ → Hi-Fi Cable). Demodulates this "
            "pan's DAX IQ stream for the active slice; mode-independent."));
-    m_wfmBtn->setStyleSheet(
+    panmenu::skin(m_wfmBtn,
         "QPushButton { background: #444; color: #ccc; border: 1px solid #666;"
         " border-radius: 3px; font-size: 11px; font-weight: bold; padding: 2px 8px; }"
         "QPushButton:checked { background: #2a7; color: #fff; border-color: #2a7; }"
-        "QPushButton:hover { background: #555; }");
+        "QPushButton:hover { background: #555; }",
+        panmenu::keySheet(11, panmenu::Lit::Green, QStringLiteral("2px 8px")));
     connect(m_wfmBtn, &QPushButton::toggled, this, [this](bool on) {
         if (m_updatingFromModel) return;
         if (!m_slice) {
@@ -1627,7 +1649,7 @@ void SpectrumOverlayMenu::toggleDaxPanel()
         m_daxPanel->move(x() + width(), std::max(m_topLimit, panelY));
         m_daxPanel->raise();
         m_daxPanel->show();
-        m_menuBtns[kBtnDax]->setStyleSheet(kMenuBtnActive);
+        panmenu::skin(m_menuBtns[kBtnDax], kMenuBtnActive, panmenu::openKeySheet(11));
     }
 }
 
@@ -1657,7 +1679,7 @@ void SpectrumOverlayMenu::toggleMemoryPanel()
         layoutMemoryPanel();
         m_memoryPanel->raise();
         m_memoryPanel->show();
-        m_menuBtns[kBtnMemoryBrowse]->setStyleSheet(kMenuBtnActive);
+        panmenu::skin(m_menuBtns[kBtnMemoryBrowse], kMenuBtnActive, panmenu::openKeySheet(11));
         m_memoryPanel->focusClosestToFrequency(m_slice ? m_slice->frequency() : -1.0);
     }
 }
@@ -1699,7 +1721,7 @@ void SpectrumOverlayMenu::hideAllSubPanels()
     for (int idx : {kBtnBand, kBtnAnt, kBtnDisplay,
                     kBtnMemoryBrowse, kBtnDax}) {
         if (idx >= 0 && idx < m_menuBtns.size())
-            m_menuBtns[idx]->setStyleSheet(kMenuBtnNormal);
+            panmenu::skin(m_menuBtns[idx], kMenuBtnNormal, panmenu::keySheet(11));
     }
 }
 
@@ -1713,7 +1735,7 @@ void SpectrumOverlayMenu::showBandPanelAt(const QPoint& pos)
     m_bandPanel->move(pos);
     m_bandPanel->raise();
     m_bandPanel->show();
-    m_menuBtns[kBtnBand]->setStyleSheet(kMenuBtnActive);
+    panmenu::skin(m_menuBtns[kBtnBand], kMenuBtnActive, panmenu::openKeySheet(11));
 }
 
 void SpectrumOverlayMenu::toggleBandPanel()
@@ -1736,7 +1758,7 @@ void SpectrumOverlayMenu::toggleAntPanel()
         m_antPanel->move(x() + width(), std::max(m_topLimit, panelY));
         m_antPanel->raise();
         m_antPanel->show();
-        m_menuBtns[kBtnAnt]->setStyleSheet(kMenuBtnActive);
+        panmenu::skin(m_menuBtns[kBtnAnt], kMenuBtnActive, panmenu::openKeySheet(11));
     }
 }
 
@@ -1800,7 +1822,7 @@ void SpectrumOverlayMenu::updateLayout()
 
 void SpectrumOverlayMenu::buildDisplayPanel()
 {
-    m_displayPanel = new QWidget(parentWidget());
+    m_displayPanel = new panmenu::GlassPanel(parentWidget());
     applyPanelStyle(m_displayPanel, QStringLiteral("displayPanel"));
     m_displayPanel->hide();
 
@@ -1817,6 +1839,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     applyTransparentStyle(m_displayScroll, QStringLiteral("displayPanelScroll"));
     m_displayScroll->verticalScrollBar()->setObjectName(
         QStringLiteral("displayPanelScrollBar"));
+    panmenu::skin(m_displayScroll->verticalScrollBar(), {}, panmenu::scrollBarSheet());
     m_displayScroll->setWidgetResizable(true);
     m_displayScroll->setFrameShape(QFrame::NoFrame);
     m_displayScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -1841,6 +1864,8 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         " border-radius: 3px; font-size: 10px; font-weight: bold; padding: 2px 6px; }"
         "QPushButton:hover { background: #204060; }"
         "QPushButton:checked { background: #006040; color: #00ff88; border-color: #00a060; }");
+    const QString glassBtn =
+        panmenu::keySheet(10, panmenu::Lit::Green, QStringLiteral("2px 6px"));
 
     int row = 0;
     // Grid columns: 0=label, 1=button (optional), 2=slider, 3=value
@@ -1858,7 +1883,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
                        QSlider*& slider, QLabel*& valLbl,
                        QLabel** titleLbl = nullptr) {
         auto* lbl = new QLabel(text);
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         if (titleLbl) {
             *titleLbl = lbl;
         }
@@ -1867,11 +1892,11 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         slider = new GuardedSlider(Qt::Horizontal);
         slider->setRange(lo, hi);
         slider->setValue(def);
-        applyPrimarySliderStyle(slider);
+        panmenu::skinSlider(slider);
         grid->addWidget(slider, row, 1, 1, 2);
 
         valLbl = new QLabel(QString::number(def));
-        valLbl->setStyleSheet(valStyle);
+        panmenu::skin(valLbl, valStyle, panmenu::valueSheet(10));
         reserveValueColumnLabel(valLbl);
         valLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         grid->addWidget(valLbl, row, 3);
@@ -1884,7 +1909,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
                               QPushButton*& btn, const QString& btnText,
                               QLabel** titleLbl = nullptr) {
         auto* lbl = new QLabel(text);
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         if (titleLbl) {
             *titleLbl = lbl;
         }
@@ -1893,17 +1918,17 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         btn = new QPushButton(btnText);
         btn->setCheckable(true);
         btn->setFixedSize(36, 18);
-        btn->setStyleSheet(btnStyle);
+        panmenu::skin(btn, btnStyle, glassBtn);
         grid->addWidget(btn, row, 1);
 
         slider = new GuardedSlider(Qt::Horizontal);
         slider->setRange(lo, hi);
         slider->setValue(def);
-        applyPrimarySliderStyle(slider);
+        panmenu::skinSlider(slider);
         grid->addWidget(slider, row, 2);
 
         valLbl = new QLabel(QString::number(def));
-        valLbl->setStyleSheet(valStyle);
+        panmenu::skin(valLbl, valStyle, panmenu::valueSheet(10));
         reserveValueColumnLabel(valLbl);
         valLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         grid->addWidget(valLbl, row, 3);
@@ -1923,15 +1948,17 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         firstHeader = false;
 
         auto* hdr = new QLabel(text);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(hdr,
-            "QLabel { color: {{color.accent}}; font-size: 9px; font-weight: bold; border: none; }");
+        panmenu::skin(hdr,
+            "QLabel { color: {{color.accent}}; font-size: 9px; font-weight: bold; border: none; }",
+            panmenu::headingSheet(9));
         grid->addWidget(hdr, row, 0, 1, 4);
         ++row;
 
         auto* line = new QFrame;
         line->setFrameShape(QFrame::HLine);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(line,
-            "QFrame { background: {{color.border.strong}}; max-height: 1px; border: none; }");
+        panmenu::skin(line,
+            "QFrame { background: {{color.border.strong}}; max-height: 1px; border: none; }",
+            panmenu::ruleSheet());
         grid->addWidget(line, row, 0, 1, 4);
         ++row;
     };
@@ -1956,7 +1983,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
             btn = new QPushButton(text);
             btn->setCheckable(true);
             btn->setChecked(checked);
-            btn->setStyleSheet(btnStyle);
+            panmenu::skin(btn, btnStyle, glassBtn);
             btn->setFixedHeight(20);
             toggleLayout->addWidget(btn);
         };
@@ -2006,13 +2033,14 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         m_scopeModeRow = new QWidget;
         // The label and the buttons rebuilt per radio share the row's one
         // stylesheet, scoped to it, with the panel's label and button looks.
-        const QString scoped = QStringLiteral("QWidget#displayScopeModeRow ");
+        const auto scoped = [](QString sheet) {
+            const QString row = QStringLiteral("QWidget#displayScopeModeRow ");
+            return sheet.replace(QStringLiteral("QLabel"), row + QStringLiteral("QLabel"))
+                .replace(QStringLiteral("QPushButton"), row + QStringLiteral("QPushButton"));
+        };
         applyTransparentStyle(m_scopeModeRow, QStringLiteral("displayScopeModeRow"),
-                              QString(labelStyle).replace(QStringLiteral("QLabel"),
-                                                          scoped + QStringLiteral("QLabel"))
-                                  + QString(btnStyle).replace(
-                                      QStringLiteral("QPushButton"),
-                                      scoped + QStringLiteral("QPushButton")));
+                              scoped(labelStyle) + scoped(btnStyle),
+                              scoped(panmenu::labelSheet(10)) + scoped(glassBtn));
         m_scopeModeLayout = new QHBoxLayout(m_scopeModeRow);
         m_scopeModeLayout->setContentsMargins(0, 2, 0, 2);
         m_scopeModeLayout->setSpacing(3);
@@ -2103,7 +2131,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     // Line Width
     {
         auto* lbl = new QLabel("FFT Line:");
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         grid->addWidget(lbl, row, 0);
 
         // Trace line color — independent of the fill color (#4239). Mirrors the
@@ -2111,7 +2139,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         m_lineColorBtn = new QPushButton;
         m_lineColorBtn->setObjectName("displayFftLineColorBtn");
         m_lineColorBtn->setFixedSize(18, 18);
-        m_lineColorBtn->setStyleSheet(colorPickerBtnStyle(m_lineColor.name()));
+        panmenu::skin(m_lineColorBtn, colorPickerBtnStyle(m_lineColor.name()), panmenu::swatchSheet(m_lineColor.name()));
         m_lineColorBtn->setToolTip("Choose trace line color");
         grid->addWidget(m_lineColorBtn, row, 1);
 
@@ -2127,11 +2155,11 @@ void SpectrumOverlayMenu::buildDisplayPanel()
             return v == 0 ? QStringLiteral("Off") : QString::number(v * 0.5f, 'f', 1);
         });
         m_lineWidthSlider = lineWidthSlider;
-        applyPrimarySliderStyle(m_lineWidthSlider);
+        panmenu::skinSlider(m_lineWidthSlider);
         grid->addWidget(m_lineWidthSlider, row, 2);
 
         m_lineWidthLabel = new QLabel("1.0");
-        m_lineWidthLabel->setStyleSheet(valStyle);
+        panmenu::skin(m_lineWidthLabel, valStyle, panmenu::valueSheet(10));
         reserveValueColumnLabel(m_lineWidthLabel);
         m_lineWidthLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         grid->addWidget(m_lineWidthLabel, row, 3);
@@ -2147,7 +2175,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
                                                QColorDialog::DontUseNativeDialog);
             if (c.isValid()) {
                 m_lineColor = c;
-                m_lineColorBtn->setStyleSheet(colorPickerBtnStyle(c.name()));
+                panmenu::skin(m_lineColorBtn, colorPickerBtnStyle(c.name()), panmenu::swatchSheet(c.name()));
                 emit fftLineColorChanged(c);
             }
         });
@@ -2156,13 +2184,13 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     // Fill: color picker button + slider
     {
         auto* lbl = new QLabel("FFT Fill:");
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         grid->addWidget(lbl, row, 0);
 
         m_fillColorBtn = new QPushButton;
         m_fillColorBtn->setObjectName("displayFftFillColorBtn");
         m_fillColorBtn->setFixedSize(18, 18);
-        m_fillColorBtn->setStyleSheet(colorPickerBtnStyle(m_fillColor.name()));
+        panmenu::skin(m_fillColorBtn, colorPickerBtnStyle(m_fillColor.name()), panmenu::swatchSheet(m_fillColor.name()));
         m_fillColorBtn->setToolTip("Choose fill color");
         grid->addWidget(m_fillColorBtn, row, 1);
 
@@ -2170,11 +2198,11 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         m_fillSlider->setRange(0, 100);
         m_fillSlider->setValue(70);
         m_fillSlider->setObjectName("displayFftFillSlider");
-        applyPrimarySliderStyle(m_fillSlider);
+        panmenu::skinSlider(m_fillSlider);
         grid->addWidget(m_fillSlider, row, 2);
 
         m_fillLabel = new QLabel("70");
-        m_fillLabel->setStyleSheet(valStyle);
+        panmenu::skin(m_fillLabel, valStyle, panmenu::valueSheet(10));
         reserveValueColumnLabel(m_fillLabel);
         m_fillLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         grid->addWidget(m_fillLabel, row, 3);
@@ -2189,7 +2217,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
                                                QColorDialog::DontUseNativeDialog);
             if (c.isValid()) {
                 m_fillColor = c;
-                m_fillColorBtn->setStyleSheet(colorPickerBtnStyle(c.name()));
+                panmenu::skin(m_fillColorBtn, colorPickerBtnStyle(c.name()), panmenu::swatchSheet(c.name()));
                 emit fftFillColorChanged(c);
             }
         });
@@ -2349,18 +2377,18 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     // Rate
     {
         auto* lbl = new QLabel("WtrFall Rate:");
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         grid->addWidget(lbl, row, 0);
 
         m_rateSlider = new WaterfallRateSlider;
         m_rateSlider->setRange(WF_RATE_SLIDER_MIN, WF_RATE_SLIDER_MAX);
         m_rateSlider->setValue(lineDurationToRateSliderValue(100));
         m_rateSlider->setObjectName("displayWfRateSlider");
-        applyPrimarySliderStyle(m_rateSlider);
+        panmenu::skinSlider(m_rateSlider);
         grid->addWidget(m_rateSlider, row, 1, 1, 2);
 
         m_rateLabel = new QLabel(rateSliderLabelText(m_rateSlider->value()));
-        m_rateLabel->setStyleSheet(valStyle);
+        panmenu::skin(m_rateLabel, valStyle, panmenu::valueSheet(10));
         reserveValueColumnLabel(m_rateLabel);
         m_rateLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         grid->addWidget(m_rateLabel, row, 3);
@@ -2392,13 +2420,13 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     //     [fill colour]  →  [bg image w/ opacity]  →  [FFT trace]
     {
         auto* lbl = new QLabel("Background:");
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         grid->addWidget(lbl, row, 0);
 
         auto* bgBtn = new QPushButton("Choose...");
         bgBtn->setObjectName("displayBgChooseBtn");
         bgBtn->setFixedHeight(18);
-        bgBtn->setStyleSheet(btnStyle);
+        panmenu::skin(bgBtn, btnStyle, glassBtn);
         connect(bgBtn, &QPushButton::clicked, this, [this] {
             emit backgroundImageRequested();
         });
@@ -2407,8 +2435,8 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         auto* clearBtn = new QPushButton("Clear");
         clearBtn->setObjectName("displayBgClearBtn");
         clearBtn->setFixedHeight(18);
-        clearBtn->setStyleSheet(btnStyle);
-        clearBtn->setToolTip("Revert to the default logo background.");
+        panmenu::skin(clearBtn, btnStyle, glassBtn);
+        clearBtn->setToolTip("Revert to the default background.");
         connect(clearBtn, &QPushButton::clicked, this, [this] {
             emit backgroundImageCleared();
         });
@@ -2417,28 +2445,38 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         auto* offBtn = new QPushButton("Off");
         offBtn->setObjectName("displayBgOffBtn");
         offBtn->setFixedHeight(18);
-        offBtn->setStyleSheet(btnStyle);
+        panmenu::skin(offBtn, btnStyle, glassBtn);
         offBtn->setToolTip("Turn the background off entirely (no image, just the fill colour).");
         connect(offBtn, &QPushButton::clicked, this, [this] {
             emit backgroundImageDisabled();
         });
         grid->addWidget(offBtn, row, 3);
         ++row;
+
+        auto* waveBtn = new QPushButton(tr("Silk Wave"));
+        waveBtn->setObjectName("displayBgSilkWaveBtn");
+        waveBtn->setFixedHeight(18);
+        panmenu::skin(waveBtn, btnStyle, glassBtn);
+        waveBtn->setToolTip(tr("Use the built-in Canon Light Silk Wave background."));
+        connect(waveBtn, &QPushButton::clicked,
+                this, &SpectrumOverlayMenu::silkWaveBackgroundRequested);
+        grid->addWidget(waveBtn, row, 1, 1, 3);
+        ++row;
     }
 
     // BG Opacity
     {
         auto* lbl = new QLabel("BG Opacity:");
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         grid->addWidget(lbl, row, 0);
         m_bgOpacitySlider = new GuardedSlider(Qt::Horizontal);
         m_bgOpacitySlider->setRange(0, 100);
         m_bgOpacitySlider->setValue(80);
         m_bgOpacitySlider->setObjectName("displayBgOpacitySlider");
-        applyPrimarySliderStyle(m_bgOpacitySlider);
+        panmenu::skinSlider(m_bgOpacitySlider);
         grid->addWidget(m_bgOpacitySlider, row, 1, 1, 2);
         m_bgOpacityLabel = new QLabel("80");
-        m_bgOpacityLabel->setStyleSheet(valStyle);
+        panmenu::skin(m_bgOpacityLabel, valStyle, panmenu::valueSheet(10));
         reserveValueColumnLabel(m_bgOpacityLabel);
         m_bgOpacityLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         grid->addWidget(m_bgOpacityLabel, row, 3);
@@ -2452,7 +2490,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     // ── Color row: fill-colour swatch on its own row below the buttons ──────
     {
         auto* lbl = new QLabel("Color:");
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         grid->addWidget(lbl, row, 0);
 
         m_bgFillColorBtn = new QPushButton;
@@ -2461,18 +2499,20 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         m_bgFillColorBtn->setToolTip("Solid fill colour painted beneath the background image");
         // Initial styling — overridden by syncExtraDisplaySettings once the
         // SpectrumWidget reports its loaded m_bgFillColor.
-        m_bgFillColorBtn->setStyleSheet(
-            "QPushButton { background: #0a0a14; border: 1px solid #2a3a4d; border-radius: 2px; }"
-            "QPushButton:hover { border: 1px solid #00b4d8; }");
-        connect(m_bgFillColorBtn, &QPushButton::clicked, this, [this] {
+        const QString defaultFill = QStringLiteral("#0a0a14");
+        panmenu::skin(m_bgFillColorBtn, QStringLiteral(
+            "QPushButton { background: %1; border: 1px solid #2a3a4d; border-radius: 2px; }"
+            "QPushButton:hover { border: 1px solid #00b4d8; }").arg(defaultFill),
+            panmenu::swatchSheet(defaultFill));
+        connect(m_bgFillColorBtn, &QPushButton::clicked, this, [this, defaultFill] {
             // Seed the picker with the current swatch colour by parsing its
             // own background hex out of the inline stylesheet.
             QRegularExpression hexRe(QStringLiteral("background:\\s*(#[0-9a-fA-F]{6})"));
-            QColor initial(QStringLiteral("#0a0a14"));
+            QColor initial(defaultFill);
             const auto m = hexRe.match(m_bgFillColorBtn->styleSheet());
             if (m.hasMatch()) initial = QColor(m.captured(1));
             QColor chosen = QColorDialog::getColor(initial, this,
-                QStringLiteral("Spectrum background fill"));
+                QStringLiteral("Spectrum background fill"), glassColorOptions());
             if (chosen.isValid())
                 emit backgroundFillColorChanged(chosen);
         });
@@ -2485,12 +2525,12 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     // ── Freq Grid Spacing dropdown (#1390) ──────────────────────────────
     {
         auto* lbl = new QLabel("Grid:");
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         grid->addWidget(lbl, row, 0);
         m_freqGridSpacingCmb = new QComboBox;
         m_freqGridSpacingCmb->setObjectName("displayGridSpacingCombo");
         m_freqGridSpacingCmb->setFixedHeight(18);
-        applyComboStyle(m_freqGridSpacingCmb);
+        panmenu::skinCombo(m_freqGridSpacingCmb);
         m_freqGridSpacingCmb->addItem("Auto", 0);
         for (int khz : {1, 2, 5, 10, 25, 50, 100})
             m_freqGridSpacingCmb->addItem(QString("%1 kHz").arg(khz), khz);
@@ -2505,12 +2545,12 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     // ── Freq scale text size dropdown (#3501) ───────────────────────────
     {
         auto* lbl = new QLabel("Scale text:");
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         grid->addWidget(lbl, row, 0);
         m_freqScaleFontCmb = new QComboBox;
         m_freqScaleFontCmb->setObjectName("displayScaleTextCombo");
         m_freqScaleFontCmb->setFixedHeight(18);
-        applyComboStyle(m_freqScaleFontCmb);
+        panmenu::skinCombo(m_freqScaleFontCmb);
         for (int pt : {8, 9, 10, 11, 12, 14})
             m_freqScaleFontCmb->addItem(QString("%1 pt").arg(pt), pt);
         grid->addWidget(m_freqScaleFontCmb, row, 1, 1, 3);
@@ -2524,12 +2564,12 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     // ── Scheme dropdown ───────────────────────────────────────────────────
     {
         auto* lbl = new QLabel("Scheme:");
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         grid->addWidget(lbl, row, 0);
         m_colorSchemeCmb = new QComboBox;
         m_colorSchemeCmb->setObjectName("displayColorSchemeCombo");
         m_colorSchemeCmb->setFixedHeight(18);
-        applyComboStyle(m_colorSchemeCmb);
+        panmenu::skinCombo(m_colorSchemeCmb);
         for (int i = 0; i < static_cast<int>(WfColorScheme::Count); ++i)
             m_colorSchemeCmb->addItem(wfSchemeName(static_cast<WfColorScheme>(i)));
         grid->addWidget(m_colorSchemeCmb, row, 1, 1, 3);
@@ -2543,12 +2583,12 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     // ── Spectrum render mode (2D waterfall vs 3DSS) ───────────────────────
     {
         auto* lbl = new QLabel("Spectrum:");
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         grid->addWidget(lbl, row, 0);
         m_renderModeCmb = new QComboBox;
         m_renderModeCmb->setObjectName("spectrumRenderModeCombo");  // bridge-addressable
         m_renderModeCmb->setFixedHeight(18);
-        applyComboStyle(m_renderModeCmb);
+        panmenu::skinCombo(m_renderModeCmb);
         m_renderModeCmb->addItem("2D Waterfall");       // SpectrumRenderMode::Mode2D
         m_renderModeCmb->addItem("3D Stacked Trace");   // SpectrumRenderMode::Mode3D
         m_renderModeCmb->setToolTip(
@@ -2591,14 +2631,8 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     if (m_dssRowSpanSlider) {
         m_dssRowSpanSlider->setObjectName("dssRowSpanSlider");
         m_dssRowSpanSlider->setAccessibleName(tr("3D Span"));
-        m_dssRowSpanSlider->setAccessibleDescription(
-            tr("How far the nearest 3D traces overhang the plot edges, using "
-               "spectrum from outside the panadapter. 0 keeps the classic "
-               "narrowing trapezoid."));
-        // Tooltip text lives in setDssRowSpanSupported() so the enabled and
+        // Tooltip and description live in setDssRowSpanSupported() so the enabled and
         // unavailable wordings cannot drift apart.
-        m_dssRowSpanSupported = false;
-        setDssRowSpanSupported(true);
     }
     connect(m_dssRowSpanSlider, &QSlider::valueChanged, this, [this](int v) {
         if (m_dssRowSpanLabel) {
@@ -2606,6 +2640,40 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         }
         emit dssRowSpanChanged(v);
     });
+
+    // ── 3D tilt — how high the back edge sits ─────────────────────────────
+    makeRow("3D Tilt:", 10, 90, 58, m_dssTiltSlider, m_dssTiltLabel);
+    m_dssTiltSlider->setObjectName("dssTiltSlider");
+    m_dssTiltSlider->setAccessibleName(tr("3D Tilt"));
+    m_dssTiltSlider->setAccessibleDescription(
+        tr("Height of the back edge of the 3D view, as a percentage of the "
+           "plot. Lower is flatter; higher looks down on it from above."));
+    m_dssTiltSlider->setToolTip(
+        tr("Height of the back edge of the 3D view.\nLower = flatter; "
+           "higher = seen more from above."));
+    connect(m_dssTiltSlider, &QSlider::valueChanged, this, [this](int v) {
+        m_dssTiltLabel->setText(QString::number(v));
+        emit dssTiltChanged(v);
+    });
+
+    // ── 3D history — how far back in time the surface reaches ─────────────
+    makeRow("3D History:", 100, 400, 100, m_dssHistorySlider, m_dssHistoryLabel,
+            &m_dssHistoryTitle);
+    m_dssHistorySlider->setObjectName("dssHistorySlider");
+    m_dssHistorySlider->setSingleStep(25);
+    m_dssHistorySlider->setPageStep(100);
+    m_dssHistorySlider->setAccessibleName(tr("3D History"));
+    connect(m_dssHistorySlider, &QSlider::valueChanged, this, [this](int v) {
+        const int step = (v + 12) / 25 * 25;
+        if (step != v) {
+            m_dssHistorySlider->setValue(step);  // arrives here again
+            return;
+        }
+        m_dssHistoryLabel->setText(QString::number(v));
+        emit dssHistoryChanged(v);
+    });
+    m_dssRowSpanSupported = false;
+    setDssRowSpanSupported(true);  // sets the tooltips and descriptions of both rows
 
     makeHeader("SYSTEM");
 
@@ -2616,12 +2684,12 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     // systems.
     if (GpuSelector::hasMultiple()) {
         auto* lbl = new QLabel("GPU:");
-        lbl->setStyleSheet(labelStyle);
+        panmenu::skin(lbl, labelStyle, panmenu::labelSheet(10));
         grid->addWidget(lbl, row, 0);
         m_gpuCombo = new QComboBox;
         m_gpuCombo->setObjectName("displayGpuCombo");
         m_gpuCombo->setFixedHeight(18);
-        applyComboStyle(m_gpuCombo);
+        panmenu::skinCombo(m_gpuCombo);
         const QString savedId = GpuSelector::savedChoiceId();
         for (const GpuInfo& g : GpuSelector::available()) {
             QString label = g.name;
@@ -2660,7 +2728,8 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         ++row;
 
         auto* gpuNote = new QLabel("Restart to apply");
-        gpuNote->setStyleSheet("QLabel { color: #6a7a8a; font-size: 9px; border: none; }");
+        panmenu::skin(gpuNote, "QLabel { color: #6a7a8a; font-size: 9px; border: none; }",
+                      panmenu::labelSheet(9));
         gpuNote->setVisible(false);
         grid->addWidget(gpuNote, row, 1, 1, 3);
         ++row;
@@ -2678,7 +2747,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     // and Clone is the constructive counterpart — it takes the look the operator
     // just built here and applies it everywhere, instead of throwing it away.
     //
-    // Both are styled through ONE setStyleSheet() call over the pair. They are
+    // Both are styled through ONE skin() call over the pair. They are
     // full-width action buttons sharing btnStyle exactly, so a second call site
     // would add nothing but a place for the two to drift apart — and the
     // hardcoded-colour ratchet counts call sites, not colours.
@@ -2705,7 +2774,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         });
 
         for (QPushButton* actionBtn : {m_cloneToAllPansBtn, resetBtn}) {
-            actionBtn->setStyleSheet(btnStyle);
+            panmenu::skin(actionBtn, btnStyle, glassBtn);
             grid->addWidget(actionBtn, row, 0, 1, 4);
             ++row;
         }
@@ -2861,7 +2930,9 @@ void SpectrumOverlayMenu::syncDisplaySettings(int avg, int fps, int fillPct,
                                                int dssFloorDepth,
                                                int dssGain,
                                                const QColor& lineColor,
-                                               int dssRowSpan)
+                                               int dssRowSpan,
+                                               int dssTilt,
+                                               int dssHistory)
 {
     if (!m_avgSlider) return;  // panel not built yet
 
@@ -2879,10 +2950,10 @@ void SpectrumOverlayMenu::syncDisplaySettings(int avg, int fps, int fillPct,
     m_fillLabel->setText(QString::number(fillPct));
     m_weightedAvgBtn->setChecked(weightedAvg);
     m_fillColor = fillColor;
-    m_fillColorBtn->setStyleSheet(colorPickerBtnStyle(fillColor.name()));
+    panmenu::skin(m_fillColorBtn, colorPickerBtnStyle(fillColor.name()), panmenu::swatchSheet(fillColor.name()));
     m_lineColor = lineColor;
     if (m_lineColorBtn)
-        m_lineColorBtn->setStyleSheet(colorPickerBtnStyle(lineColor.name()));
+        panmenu::skin(m_lineColorBtn, colorPickerBtnStyle(lineColor.name()), panmenu::swatchSheet(lineColor.name()));
     m_gainSlider->setValue(gain);
     m_gainLabel->setText(QString::number(gain));
     m_blackManualValue     = black;
@@ -2940,6 +3011,16 @@ void SpectrumOverlayMenu::syncDisplaySettings(int avg, int fps, int fillPct,
             m_dssRowSpanLabel->setText(QString::number(dssRowSpan));
         }
     }
+    if (m_dssTiltSlider) {
+        QSignalBlocker bt(m_dssTiltSlider);
+        m_dssTiltSlider->setValue(dssTilt);
+        m_dssTiltLabel->setText(QString::number(dssTilt));
+    }
+    if (m_dssHistorySlider) {
+        QSignalBlocker bh(m_dssHistorySlider);
+        m_dssHistorySlider->setValue(dssHistory);
+        m_dssHistoryLabel->setText(QString::number(dssHistory));
+    }
 }
 
 void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
@@ -2955,6 +3036,22 @@ void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
     if (m_dssRowSpanTitle) {
         m_dssRowSpanTitle->setEnabled(supported);
     }
+    if (m_dssHistorySlider) {
+        m_dssHistorySlider->setEnabled(supported);
+        m_dssHistoryLabel->setEnabled(supported);
+        m_dssHistoryTitle->setEnabled(supported);
+        m_dssHistorySlider->setToolTip(supported
+            ? tr("How far back in time the 3D view reaches.\n100 = the shortest "
+                 "view; 400 = four times as long.\nMore history uses more of "
+                 "the graphics card.")
+            : tr("Unavailable: the 3D view is drawn without the graphics card, "
+                 "which\nis too slow for more history."));
+        m_dssHistorySlider->setAccessibleDescription(supported
+            ? tr("How far back in time the 3D view reaches, in percent of the "
+                 "shortest view. More history uses more of the graphics card.")
+            : tr("Unavailable: the 3D view is drawn without the graphics card, "
+                 "which is too slow for more history."));
+    }
     m_dssRowSpanSlider->setToolTip(supported
         ? QStringLiteral(
               "3D surface width: how far the nearest traces overhang the plot "
@@ -2967,6 +3064,12 @@ void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
               "draws\nthe narrowing trapezoid. The GPU mesh path this control "
               "drives\nneeds float (RGBA16F) textures, which this system's "
               "graphics\ndriver does not report."));
+    m_dssRowSpanSlider->setAccessibleDescription(supported
+        ? tr("How far the nearest 3D traces overhang the plot edges, using "
+             "spectrum from outside the panadapter. 0 keeps the classic "
+             "narrowing trapezoid.")
+        : tr("Unavailable: the 3D view is drawn without the graphics card, "
+             "which always draws the narrowing trapezoid."));
 }
 
 void SpectrumOverlayMenu::setKiwiWaterfallControlMode(bool kiwiMode)
@@ -3248,9 +3351,10 @@ void SpectrumOverlayMenu::syncExtraDisplaySettings(bool blankerOn, float blanker
             m_bgOpacityLabel->setText(QString::number(bgOpacity));
     }
     if (m_bgFillColorBtn && bgFillColor.isValid()) {
-        m_bgFillColorBtn->setStyleSheet(QStringLiteral(
+        panmenu::skin(m_bgFillColorBtn, QStringLiteral(
             "QPushButton { background: %1; border: 1px solid #2a3a4d; border-radius: 2px; }"
-            "QPushButton:hover { border: 1px solid #00b4d8; }").arg(bgFillColor.name()));
+            "QPushButton:hover { border: 1px solid #00b4d8; }").arg(bgFillColor.name()),
+            panmenu::swatchSheet(bgFillColor.name()));
     }
 }
 
@@ -3263,7 +3367,7 @@ void SpectrumOverlayMenu::toggleDisplayPanel()
         layoutDisplayPanel();
         m_displayPanel->raise();
         m_displayPanel->show();
-        m_menuBtns[kBtnDisplay]->setStyleSheet(kMenuBtnActive);
+        panmenu::skin(m_menuBtns[kBtnDisplay], kMenuBtnActive, panmenu::openKeySheet(11));
     }
 }
 
@@ -3430,6 +3534,9 @@ void SpectrumOverlayMenu::setWnbAvailability(bool hasRadioDsp, bool supported)
     m_wnbSlider->setToolTip(supported
         ? tr("Adjusts WNB threshold. Higher values blank more aggressively.") : reason);
     m_wnbRow->setToolTip(supported ? QString() : reason);
+    m_wnbBtn->setAccessibleDescription(m_wnbBtn->toolTip());
+    m_wnbSlider->setAccessibleDescription(m_wnbSlider->toolTip());
+    m_wnbRow->setAccessibleDescription(m_wnbRow->toolTip());
 }
 
 void SpectrumOverlayMenu::setNotchesSupported(bool supported)
@@ -3560,6 +3667,7 @@ void SpectrumOverlayMenu::refreshFrontEndButtons()
         btn->setChecked(step > 0);
         btn->setToolTip(!available ? unavailable : QStringLiteral("Receive %1 — %2.\nClick to step through: %3")
                             .arg(what, position, labels.join(" / ")));
+        btn->setAccessibleDescription(btn->toolTip());
     };
 
     apply(m_preampRow, m_preampBtn, m_preampLabels, m_preampStep,
@@ -3707,6 +3815,7 @@ void SpectrumOverlayMenu::updateLoopButtonVisibility()
         m_loopABtn->setToolTip(canSelectLoop
             ? QStringLiteral("Toggle the LoopA receive loop/preselector path for this panadapter.")
             : QStringLiteral("LoopA requires RX ANT set to ANT1 or ANT2."));
+        m_loopABtn->setAccessibleDescription(m_loopABtn->toolTip());
     }
     if (m_loopBBtn) {
         if (!showLoopB) {
@@ -3718,6 +3827,7 @@ void SpectrumOverlayMenu::updateLoopButtonVisibility()
         m_loopBBtn->setToolTip(canSelectLoop
             ? QStringLiteral("Toggle the LoopB receive loop/preselector path for this panadapter.")
             : QStringLiteral("LoopB requires RX ANT set to ANT1 or ANT2."));
+        m_loopBBtn->setAccessibleDescription(m_loopBBtn->toolTip());
     }
     if (m_loopRow)
         m_loopRow->setVisible(showLoopA || showLoopB);
@@ -3753,7 +3863,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
         m_bandPanel = nullptr;
     }
 
-    m_bandPanel = new QWidget(parentWidget());
+    m_bandPanel = new panmenu::GlassPanel(parentWidget());
     applyPanelStyle(m_bandPanel, QStringLiteral("bandPanel"));
     m_bandPanel->hide();
 
@@ -3772,7 +3882,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
     auto makeBandBtn = [&](int idx) {
         auto* btn = new QPushButton(BAND_GRID[idx].label, m_bandPanel);
         btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-        ThemeManager::instance().applyStyleSheet(btn, kBandBtnStyle);
+        panmenu::skin(btn, kBandBtnStyle, panmenu::bandKeySheet());
         btn->setCheckable(true);
         const QString bandName = QString::fromLatin1(BAND_GRID[idx].bandName);
         const double  freq = BAND_GRID[idx].freqMhz;
@@ -3806,7 +3916,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
                 bandName, m_declaredBandRanges);
             auto* btn = new QPushButton(label, m_bandPanel);
             btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-            ThemeManager::instance().applyStyleSheet(btn, kBandBtnStyle);
+            panmenu::skin(btn, kBandBtnStyle, panmenu::bandKeySheet());
             btn->setCheckable(true);
             const double  freq = def.defaultFreqMhz;
             const QString mode = QString::fromLatin1(def.defaultMode);
@@ -3855,7 +3965,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
     for (int i = 0; i < xvtrBandCount; ++i) {
         auto* btn = new QPushButton(bands[i].name, m_bandPanel);
         btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-        ThemeManager::instance().applyStyleSheet(btn, kXvtrBtnStyle);
+        panmenu::skin(btn, kXvtrBtnStyle, panmenu::bandKeySheet());
         btn->setCheckable(true);
         const double freq = bands[i].rfFreqMhz;
         const QString name = bands[i].name;
@@ -3893,7 +4003,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
             }
             auto* btn = new QPushButton(BAND_GRID[idx].label, m_bandPanel);
             btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-            ThemeManager::instance().applyStyleSheet(btn, kBandBtnStyle);
+            panmenu::skin(btn, kBandBtnStyle, panmenu::bandKeySheet());
             QString bandName = QString::fromLatin1(BAND_GRID[idx].bandName);
             double freq = BAND_GRID[idx].freqMhz;
             QString mode = QString::fromLatin1(BAND_GRID[idx].mode);
@@ -3924,7 +4034,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
     if (bandPanelWasVisible)
         showBandPanelAt(bandPanelPos);
     else
-        m_menuBtns[kBtnBand]->setStyleSheet(kMenuBtnNormal);
+        panmenu::skin(m_menuBtns[kBtnBand], kMenuBtnNormal, panmenu::keySheet(11));
 
     // Rebuild the XVTR sub-panel (kept as fallback)
     if (m_xvtrPanel) {
@@ -3932,7 +4042,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
         m_xvtrPanel = nullptr;
     }
 
-    m_xvtrPanel = new QWidget(parentWidget());
+    m_xvtrPanel = new panmenu::GlassPanel(parentWidget());
     applyPanelStyle(m_xvtrPanel, QStringLiteral("xvtrPanel"));
     m_xvtrPanel->hide();
     m_xvtrPanelVisible = false;
@@ -3962,7 +4072,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
     for (const auto& xvtr : bands) {
         auto* btn = new QPushButton(xvtr.name, m_xvtrPanel);
         btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-        btn->setStyleSheet(btnStyle);
+        panmenu::skin(btn, btnStyle, panmenu::keySheet(11));
 
         const double freq = xvtr.rfFreqMhz;
         const QString name = xvtr.name;
@@ -3981,7 +4091,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
     while (slot < totalSlots - 1) {
         auto* blank = new QPushButton("", m_xvtrPanel);
         blank->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-        blank->setStyleSheet(disabledStyle);
+        panmenu::skin(blank, disabledStyle, panmenu::keySheet(11));
         blank->setEnabled(false);
         xvGrid->addWidget(blank, slot / XVTR_COLS, slot % XVTR_COLS);
         ++slot;
@@ -3990,7 +4100,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
     // HF button in last slot (bottom-right)
     auto* hfBtn = new QPushButton("HF", m_xvtrPanel);
     hfBtn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-    hfBtn->setStyleSheet(btnStyle);
+    panmenu::skin(hfBtn, btnStyle, panmenu::keySheet(11));
     connect(hfBtn, &QPushButton::clicked, this, [this]() {
         const QPoint pos = m_xvtrPanel->pos();
         if (m_xvtrPanel)
@@ -4048,6 +4158,7 @@ void SpectrumOverlayMenu::applyTuningRangeToBandButtons()
             : tr("Outside this radio's tuning range (%1–%2 MHz)")
                   .arg(m_tuningMinMhz, 0, 'f', 3)
                   .arg(m_tuningMaxMhz, 0, 'f', 3));
+        btn->setAccessibleDescription(btn->toolTip());
         ++it;
     }
 }

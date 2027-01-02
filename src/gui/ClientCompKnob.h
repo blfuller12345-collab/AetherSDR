@@ -91,6 +91,18 @@ protected:
     void focusInEvent(QFocusEvent* ev) override;
     void focusOutEvent(QFocusEvent* ev) override;
 
+    // For a subclass that paints the same knob another way.
+    QString formatValue() const;
+    QRect valueRect() const;          // bottom-area rect for the value text
+    QString label() const { return m_label; }
+    float norm() const { return m_norm; }
+    // Where 0 sits on a range that has it inside, else the start.
+    float originNorm() const;
+    // The knob drawn in light, as on AetherTX's pages: also how a docked knob
+    // looks on a theme whose applets are glass. `lit` is false for a dormant
+    // one; `main` is a page's large control (LightKnob).
+    void paintLight(bool lit, bool main);
+
 private:
     friend class ClientCompKnobAccessible;
     void applyNorm(float norm);
@@ -101,8 +113,6 @@ private:
     static QString continuousKeyDescription();
     void applyAccessibleLabel(const QString& name);
     void scheduleAccessibleAnnouncement();
-    QString formatValue() const;
-    QRect valueRect() const;          // bottom-area rect for the value text
     void layoutValueEditor();          // position m_valueEdit over valueRect
     void commitValueEdit();            // parse text → setValue → emit
     void refreshValueEditDisplay();    // when not focused: show formatted value

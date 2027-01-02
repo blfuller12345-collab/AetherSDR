@@ -21,6 +21,7 @@
 #include "core/LogManager.h"
 #include "models/BandSettings.h"
 #include "models/RadioModel.h"
+#include "models/DiversityModel.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
 
@@ -444,10 +445,7 @@ void restoreFlexPanadapterDisplayRange(RadioModel& radioModel,
     }
 
     if (PanadapterModel* pan = radioModel.panadapter(panId)) {
-        if (pan->panStreamId() && radioModel.panStream()) {
-            radioModel.panStream()->setDbmRange(
-                pan->panStreamId(), pan->minDbm(), pan->maxDbm());
-        }
+        radioModel.setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
         spectrum->setDbmRange(pan->minDbm(), pan->maxDbm());
     }
 
@@ -576,6 +574,8 @@ void MainWindow::setKiwiSdrVirtualAntennaForSliceInternal(int sliceId,
 
     // Likewise C-QUAM's Flex-path mute: restore it before the snapshot below.
     m_cquam->releaseFlex(sliceId);
+    // Nor must Auto ESC's, while the second antenna plays alone.
+    if (m_diversity) { m_diversity->makeWayForExternalReceiver(slice->panId()); }
     // A Monitor TX hold's temporary mute must not become the "previous" Flex
     // mute Kiwi restores on removal, or the receiver comes back silent. (#2242)
     endSplitMonitorForSlice(sliceId, /*deferWrites=*/false);
@@ -1088,19 +1088,25 @@ SliceModel* MainWindow::kiwiSdrDisplaySliceForPan(const QString& panId) const
         return nullptr;
     }
 
-    // Diversity pans have one visual source, and it follows the parent slice.
-    // If only the child is using Kiwi, keep the pan/FFT/waterfall on the
-    // parent's Flex source while the child contributes audio only.
+    // A diversity pan has one visual source, and it follows a parent slice.
+    // A pan can hold more than one pair: take the first parent using Kiwi.
+    // If only a child is using Kiwi, keep the pan/FFT/waterfall on the Flex
+    // source while the child contributes audio only.
+    bool hasDiversityParent = false;
     for (SliceModel* slice : m_radioModel.slices()) {
         if (!slice || slice->panId() != panId
             || !m_radioModel.sliceMayBelongToUs(slice->sliceId())
             || !slice->isDiversityParent()) {
             continue;
         }
-        return m_kiwiSdrManager->assignedProfileForSlice(slice->sliceId())
-                   .isEmpty()
-            ? nullptr
-            : slice;
+        hasDiversityParent = true;
+        if (!m_kiwiSdrManager->assignedProfileForSlice(slice->sliceId())
+                 .isEmpty()) {
+            return slice;
+        }
+    }
+    if (hasDiversityParent) {
+        return nullptr;
     }
 
     QVector<SliceModel*> candidates;
@@ -1452,7 +1458,8 @@ void MainWindow::syncKiwiSdrPanadapterUiState(const QString& panId)
             spectrum->fftLineWidth(), spectrum->wfAutoBlackRadioSide(),
             spectrum->spectrumRenderMode(), spectrum->dssFloorDepth(),
             spectrum->dssGain(), spectrum->fftLineColor(),
-            spectrum->dssRowSpan());
+            spectrum->dssRowSpan(), spectrum->dssTilt(),
+            spectrum->dssHistory());
     };
 
     // Capture the pre-sync display source: leaving kiwi display is the

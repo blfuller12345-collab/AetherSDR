@@ -293,6 +293,10 @@ struct IcomCivBackendTestAccess {
         const std::vector<std::uint8_t> frame = cmdReadFrequency(0xA4);
         b.queueRead(frame, b.semanticKey(frame), IcomCivScheduler::Priority::Maintenance);
     }
+    static std::string rfPowerReadKey(IcomCivBackend& b)
+    {
+        return b.semanticKey(cmdReadLevel(b.m_session->civAddress(), level::kRfPower));
+    }
     static void queueMeterRead(IcomCivBackend& b)
     {
         const auto frame = cmdReadMeter(b.m_session->civAddress(), meter::kSMeter);
@@ -1123,6 +1127,54 @@ void captureTxWarning(QtMsgType type, const QMessageLogContext& ctx, const QStri
     }
 }
 
+// Review of #7872 (29-12): an RF power read sent during TUNE whose reply
+// arrives after TUNE has ended carries the carrier's level. It must not be
+// published as the RF power setting, or a client transverter's restore value
+// is dropped as if the operator had changed the power at the radio. Every end
+// of TUNE writes the pre-tune power back, and that write supersedes the read,
+// so its reply is suppressed as stale; this pins that.
+void testLateTuneRfPowerReplyIsNotTheSetting()
+{
+    TxTestAuthority authority;
+    IcomCivBackend backend;
+    backend.setTransmitContext(authority.context);
+    Access::prepare(backend, "IC-705");
+    backend.setTxPower(37);
+    Access::settle(backend);
+    Access::forget(backend);
+    backend.setTune(true, 10, authority.operation);
+    Access::settle(backend);
+    Access::forget(backend);
+
+    Access::queueRfPowerRead(backend);
+    check(Access::inFlightKey(backend) == Access::rfPowerReadKey(backend),
+          "premise: an RF power read is in flight during TUNE");
+    backend.setTune(false, 10, authority.operation);
+    check(!Access::tuning(backend), "premise: TUNE has ended");
+
+    const auto publishedRfPower = [&backend](int percent) {
+        QSignalSpy transmit(&backend, &IRadioBackend::transmitChanged);
+        const auto raw = encodeLevel(percentToLevelRaw(percent));
+        Access::deliver(backend, frame(cmd::kLevel, level::kRfPower, {raw[0], raw[1]}));
+        std::optional<int> rf;
+        for (const QList<QVariant>& args : transmit) {
+            const TransmitDelta d = args.at(0).value<TransmitDelta>();
+            if (d.rfPower) {
+                rf = d.rfPower;
+            }
+        }
+        return rf;
+    };
+    check(!publishedRfPower(10).has_value(),
+          "the late reply to a read sent during TUNE is not published as the RF power");
+    Access::settle(backend);
+    Access::forget(backend);
+
+    Access::queueRfPowerRead(backend);
+    const auto fresh = publishedRfPower(37);
+    check(fresh && *fresh == 37, "a read sent after TUNE is published as the RF power");
+}
+
 // TUNE power applies live to the carrier, and RF power set during TUNE is what
 // the unkey restores, not a write over the tune drive.
 void testTunePowerAppliesLive()
@@ -1174,6 +1226,24 @@ void testTunePowerAppliesLive()
     };
     check(!publishesRfPower(10),
           "the tune drive read back during TUNE is not published as the RF power");
+    {
+        // A raise at the radio during TUNE is still seen, as the carrier's
+        // level, so a client transverter Max Power can end the TUNE (#6472).
+        QSignalSpy transmit(&backend, &IRadioBackend::transmitChanged);
+        const auto raw = encodeLevel(percentToLevelRaw(60));
+        Access::deliver(backend, frame(cmd::kLevel, level::kRfPower, {raw[0], raw[1]}));
+        std::optional<int> carrier;
+        for (const QList<QVariant>& args : transmit) {
+            const TransmitDelta d = args.at(0).value<TransmitDelta>();
+            if (d.tuneCarrierPower) {
+                carrier = d.tuneCarrierPower;
+            }
+        }
+        check(carrier && *carrier == 60,
+              "a 60% level read during TUNE is published as the TUNE carrier's power");
+        check(Access::preTunePower(backend) == 37,
+              "and the RF power the unkey restores is not touched by it");
+    }
     backend.setTunePower(25);
     const auto live = Access::issued(backend);
     check(powerWrites(live) == std::vector<int>{percentToLevelRaw(25)},
@@ -1288,7 +1358,8 @@ void testWfmRefusesTransmit()
           "the receive-only gate never swallows an unkey");
 }
 
-// PC Audio writes DATA OFF MOD only on a click, and OFF restores USB.
+// Before transmitter idle is confirmed, audio.pc.state writes nothing; an
+// operator PC Audio click selects WLAN and OFF restores USB.
 void testPcAudioRestoresUsb()
 {
     const auto writesTo = [](const std::vector<CivFrame>& frames, int item) {
@@ -1312,7 +1383,7 @@ void testPcAudioRestoresUsb()
     Access::sendConnectReadBurst(backend);
     backend.invokeExtension(QStringLiteral("icom"), QStringLiteral("audio.pc.state"), 0, true);
     check(writesTo(Access::issued(backend), 118).empty(),
-          "connect and the PC Audio state publication write nothing to DATA OFF MOD");
+          "without idle-TX confirmation, connect and PC Audio state publication write nothing");
 
     Access::forget(backend);
     backend.invokeExtension(QStringLiteral("icom"), QStringLiteral("audio.pc"), 0, true);
@@ -1395,6 +1466,143 @@ void testPassbandDecomposition()
         }
     }
     check(published, "the published passband is the drawn 2.0 kHz, within one PBT step of 600..2600");
+
+    for (const CivMode native : {CivMode::Rtty, CivMode::RttyR}) {
+        Access::setMode(backend, native);
+        check(backend.capabilities().filterControlForSlice(0).rttyCarrierLowCutHz == 150,
+              "Icom declares the carrier-relative FSK low cut");
+        const bool lower = native == CivMode::Rtty;
+        for (const int requested : {500, 3000}) {
+            Access::forget(backend);
+            slice.clear();
+            const int lo = lower ? -150 - requested : 150;
+            const int hi = lo + requested;
+            backend.requestSliceFilter(0, {lo, hi, SliceFilterRequest::Origin::Operator});
+            const auto frames = Access::issued(backend);
+            const auto widths = writes(frames, cmd::kSetting, settingSub::kFilterWidth);
+            const auto innerPbt = writes(frames, cmd::kLevel, level::kPbtInner);
+            const auto outerPbt = writes(frames, cmd::kLevel, level::kPbtOuter);
+            check(widths.size() == 1 && (requested != 500 || widths.front().data == std::vector<std::uint8_t>{0x09}),
+                  "native RTTY writes one IF width, with code 09 for 500 Hz");
+            check(innerPbt.size() == 1 && outerPbt.size() == 1
+                      && innerPbt.front().data == outerPbt.front().data
+                      && decodeLevel(innerPbt.front().data) == kPbtCentreCode,
+                  "both Twin PBTs stay centred when a native RTTY width is limited to the ladder");
+            const int applied = std::min(requested, 2700);
+            const auto d = slice.isEmpty() ? SliceDelta{} : qvariant_cast<SliceDelta>(slice.last().at(1));
+            check(d.filterLow == (lower ? -150 - applied : 150) && d.filterHigh == (lower ? -150 : 150 + applied),
+                  "native RTTY and RTTY-R preserve opposite carrier-relative edges");
+        }
+        Access::forget(backend);
+        backend.requestSliceFilter(0, {lower ? -700 : 200, lower ? -200 : 700,
+                                       SliceFilterRequest::Origin::Operator});
+        const auto moved = writes(Access::issued(backend), cmd::kLevel, level::kPbtInner);
+        check(moved.size() == 1 && decodeLevel(moved.front().data) == pbtCodeForShiftHz(lower ? -50 : 50, 500),
+              "an explicit off-centre RTTY drag still shifts the PBT");
+    }
+
+    // rigctld `M RTTY 500` sends the width before the radio confirms the mode.
+    Access::setMode(backend, CivMode::Usb);
+    Access::forget(backend);
+    backend.setSliceMode(0, QStringLiteral("RTTY"));
+    backend.requestSliceFilter(0, {-650, -150, SliceFilterRequest::Origin::Operator});
+    const auto early = writes(Access::issued(backend), cmd::kLevel, level::kPbtInner);
+    check(early.size() == 1 && decodeLevel(early.front().data) == kPbtCentreCode,
+          "a width sent with a mode is placed for the new mode");
+}
+
+// A USB/LSB switch mirrors the desktop passband and sends it as
+// Origin::ModeNormalization. The radio keeps its own FIL width and Twin PBT
+// for each mode, so that repair must never reach it as an operator edit (#8383).
+void testModeNormalizationLeavesRadioFilterMemory()
+{
+    const auto touchesFilterMemory = [](const std::vector<CivFrame>& sent) {
+        return !writes(sent, cmd::kSetting, settingSub::kFilterWidth).empty()
+            || !writes(sent, cmd::kLevel, level::kPbtInner).empty()
+            || !writes(sent, cmd::kLevel, level::kPbtOuter).empty()
+            || !writes(sent, cmd::kVfoMode, std::nullopt).empty()
+            || !writes(sent, cmd::kSetMode, std::nullopt).empty();
+    };
+
+    struct Switch {
+        CivMode from;
+        int lowHz;
+        int highHz;
+        const char* what;
+    };
+    // Centred and offset passbands, both directions.
+    const Switch switches[] = {
+        {CivMode::Usb, -2700, -300, "USB to LSB with a centred passband"},
+        {CivMode::Usb, -2400, -400, "USB to LSB with an offset passband"},
+        {CivMode::Lsb, 300, 2700, "LSB to USB with a centred passband"},
+        {CivMode::Lsb, 400, 2400, "LSB to USB with an offset passband"},
+    };
+    for (const Switch& s : switches) {
+        IcomCivBackend backend;
+        Access::prepare(backend, "IC-705");
+        Access::setMode(backend, s.from);
+        QSignalSpy slice(&backend, &IRadioBackend::sliceChanged);
+        Access::forget(backend);
+        backend.requestSliceFilter(0, {s.lowHz, s.highHz,
+                                       SliceFilterRequest::Origin::ModeNormalization});
+        check(!touchesFilterMemory(Access::issued(backend)),
+              (std::string("mode normalization sends no width, PBT or slot write: ") + s.what).c_str());
+        check(slice.isEmpty(),
+              (std::string("mode normalization publishes no passband of its own: ") + s.what).c_str());
+    }
+
+    // The display still follows the radio: a confirmed mode change reads the
+    // width and both PBTs back and publishes the new mode's edges. The IC-905
+    // confirms through 04, the IC-705 through 26.
+    for (const char* model : {"IC-705", "IC-905"}) {
+        IcomCivBackend backend;
+        Access::prepare(backend, model);
+        Access::setMode(backend, CivMode::Usb);
+        Access::forget(backend);
+        QSignalSpy slice(&backend, &IRadioBackend::sliceChanged);
+        const auto lsb = static_cast<std::uint8_t>(CivMode::Lsb);
+        Access::deliver(backend, profileFor(*modelForName(model)).supports(IcomFeature::VfoMode)
+            ? frame(cmd::kVfoMode, vfoMode::kSelected, {lsb, 0x00, 0x01})
+            : frame(cmd::kReadMode, std::nullopt, {lsb, 0x01}));
+        const auto sent = Access::issued(backend);
+        const auto reads = [&](std::uint8_t command, std::uint8_t sub) {
+            return any(sent, [&](const CivFrame& f) {
+                return f.cmd == command && f.hasSub && f.sub == sub && f.data.empty();
+            });
+        };
+        check(reads(cmd::kSetting, settingSub::kFilterWidth),
+              "a confirmed mode change reads the IF width back");
+        check(reads(cmd::kLevel, level::kPbtInner) && reads(cmd::kLevel, level::kPbtOuter),
+              "a confirmed mode change reads both Twin PBTs back");
+        check(!touchesFilterMemory(sent),
+              "a confirmed mode change writes nothing to the radio's filter memory");
+        bool lowerSideband = false;
+        for (const QList<QVariant>& args : slice) {
+            const SliceDelta d = qvariant_cast<SliceDelta>(args.at(1));
+            if (d.filterLow && d.filterHigh) {
+                lowerSideband = *d.filterLow < 0 && *d.filterHigh <= 0;
+            }
+        }
+        check(lowerSideband, "the published passband follows the confirmed sideband");
+    }
+
+    // An operator edit sent right after a mode change is still written.
+    {
+        IcomCivBackend backend;
+        Access::prepare(backend, "IC-705");
+        Access::setMode(backend, CivMode::Usb);
+        Access::forget(backend);
+        backend.setSliceMode(0, QStringLiteral("LSB"));
+        Access::forgetSent(backend);
+        backend.requestSliceFilter(0, {-2600, -600, SliceFilterRequest::Origin::Operator});
+        const auto sent = Access::issued(backend);
+        const auto inner = writes(sent, cmd::kLevel, level::kPbtInner);
+        const auto outer = writes(sent, cmd::kLevel, level::kPbtOuter);
+        check(writes(sent, cmd::kSetting, settingSub::kFilterWidth).size() == 1
+                  && inner.size() == 1 && outer.size() == 1
+                  && inner.front().data == outer.front().data,
+              "an operator edit right after a mode change still writes the width and both PBTs");
+    }
 }
 
 // Pan intents: zoom never retunes, a drag does, the dead zone does not,
@@ -4838,10 +5046,12 @@ int main(int argc, char** argv)
     testClientTransverterQualification();
     testTuneDriveRestore();
     testTunePowerAppliesLive();
+    testLateTuneRfPowerReplyIsNotTheSetting();
     testWfmRefusesTransmit();
     testPcAudioRestoresUsb();
     testCompoundModeWrite();
     testPassbandDecomposition();
+    testModeNormalizationLeavesRadioFilterMemory();
     testPanIntents();
     testScrollFPanIntents();
     testScrollFFollowsTheDial();

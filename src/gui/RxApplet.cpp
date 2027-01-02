@@ -8,6 +8,7 @@
 #include "AgcGainText.h"
 #include "ControlAvailabilityRegistry.h"
 #include "ModeFilterPresets.h"
+#include "models/ModeVocabulary.h"
 #include "ScopedChildWidget.h"
 #include "gui/CtcssToneLabel.h"
 
@@ -79,10 +80,10 @@ public:
     {
         setFlat(false);
         setFixedSize(22, 22);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.background.1}}; "
-            "border-radius: 3px; padding: 0; margin: 0; min-width: 0; min-height: 0; }"
-            "QPushButton:hover { background: {{color.background.1}}; }"
-            "QPushButton:pressed { background: {{color.accent}}; }");
+        AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QPushButton { background: {{color.tile.key|color.background.1}}; border: 1px solid {{color.tile.keyEdge|color.background.1}}; "
+            "border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; padding: 0; margin: 0; min-width: 0; min-height: 0; }"
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
+            "QPushButton:pressed { background: {{color.tile.on|color.accent}}; }");
     }
 protected:
     void paintEvent(QPaintEvent* ev) override {
@@ -114,46 +115,61 @@ static QString percentText(int value)
 
 // ── Style constants (matching docs/style/applet-style-guide.md) ───────────────
 //
-// kButtonBase() + kBlueActive() are tokenised through ThemeManager so the
-// filter-preset buttons (1.8K, 2.1K, …) live re-theme alongside the
-// rest of the UI.  Resolved once per file at first use via a Meyer's
-// static — ThemeManager's singleton is up by the time any RxApplet is
-// constructed.
+// Templates: apply them with ThemeManager::applyStyleSheet(), so the buttons
+// take their applet's theme scope and follow a theme change.
 
 static const QString& kButtonBase()
 {
-    static const QString s = AetherSDR::ThemeManager::instance().resolve(
-        "QPushButton { background: {{color.background.1}}; "
-        "border: 1px solid {{color.background.2}}; "
-        "border-radius: 3px; color: {{color.text.primary}}; "
+    static const QString s = QStringLiteral(
+        "QPushButton { background: {{color.tile.key|color.background.1}}; "
+        "border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|color.text.primary}}; "
         "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-        "QPushButton:hover { background: {{color.background.2}}; }");
+        "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }");
     return s;
 }
 
 static constexpr const char* kDimLabelStyle =
-    "QLabel { color: #8090a0; font-size: 11px; }";
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 11px; }";
 
 static const QString& kBlueActive()
 {
-    static const QString s = AetherSDR::ThemeManager::instance().resolve(
-        "QPushButton:checked { background: {{color.accent.dim}}; "
-        "color: {{color.text.primary}}; "
-        "border: 1px solid {{color.accent.bright}}; }");
+    static const QString s = QStringLiteral(
+        "QPushButton:checked { background: {{color.tile.on|color.accent.dim}}; "
+        "color: {{color.tile.onInk|color.text.primary}}; "
+        "border: 1px solid {{color.tile.onEdge|color.accent.bright}}; }");
     return s;
 }
 
+static const QString kIdleSliceBadge =
+    "QLabel { background: {{color.background.2}}; color: {{color.text.primary}}; "
+    "border-radius: 3px; font-weight: bold; font-size: 11px; }";
+
+// A slice key: the slice's color on a dark key, filled with it when selected.
+static QString sliceButtonStyle(const QString& color)
+{
+    return QStringLiteral(
+        "QToolButton { background: {{color.tile.key|#2a2a2a}}; color: %1; border: 1px solid %1; "
+        "border-radius: {{sizing.key.radius|3}}px; font-weight: bold; font-size: 10px; padding: 0; }"
+        "QToolButton:checked { background: %1; color: #000000; }"
+        "QToolButton:disabled { background: {{color.tile.clear|#1a1a1a}}; color: {{color.tile.off|#444444}}; "
+        "border-color: {{color.tile.line|#333333}}; }"
+        "QToolButton[slotState=\"foreign\"] { background: {{color.tile.key|#1f1f1f}}; "
+        "color: {{color.tile.muted|#707070}}; border-color: {{color.tile.keyEdge|#555555}}; }")
+        .arg(color);
+}
+
 static const QString kGreenActive =
-    "QPushButton:checked { background-color: #006040; color: #00ff88; "
-    "border: 1px solid #00a060; }";
+    "QPushButton:checked { background-color: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}}; "
+    "border: 1px solid {{color.tile.goodEdge|#00a060}}; }";
 
 static const QString kDisabledBtn =
-    "QPushButton:disabled { background-color: #1a1a2a; color: #556070; "
-    "border: 1px solid #2a3040; }";
+    "QPushButton:disabled { background-color: {{color.tile.clear|#1a1a2a}}; color: {{color.tile.off|#556070}}; "
+    "border: 1px solid {{color.tile.line|#2a3040}}; }";
 
 static const QString kAmberActive =
-    "QPushButton:checked { background-color: #604000; color: #ffb800; "
-    "border: 1px solid #906000; }";
+    "QPushButton:checked { background-color: {{color.tile.warn|#604000}}; color: {{color.tile.warnInk|#ffb800}}; "
+    "border: 1px solid {{color.tile.warnEdge|#906000}}; }";
 
 static bool likelyTxAntennaFallbackToken(const QString& token)
 {
@@ -212,11 +228,11 @@ static const ModeSettings& modeSettingsFor(const QString& mode)
     };
 
     if (mode == "USB" || mode == "LSB")  return ssbSettings;
-    if (mode == "AM"  || mode == "SAM")  return amSettings;
+    if (isAmFamilyMode(mode))            return amSettings;
     if (isCwMode(mode))                  return cwSettings;
     if (mode == "RAD2")                  return rad2Settings;
     if (ModeFamily::isDigital(mode))     return digSettings;
-    if (mode == "RTTY")                  return rttySettings;
+    if (isRttyMode(mode))                return rttySettings;
     if (ModeFilters::isFmMode(mode) || mode == "DFM") {
         return fmSettings;
     }
@@ -232,7 +248,7 @@ static QPushButton* mkToggle(const QString& text, QWidget* parent = nullptr,
     b->setCheckable(true);
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     b->setFixedHeight(20);
-    b->setStyleSheet(kButtonBase() + activeStyle);
+    ThemeManager::instance().applyStyleSheet(b, kButtonBase() + activeStyle);
     return b;
 }
 
@@ -306,8 +322,7 @@ void RxApplet::buildUI()
         m_sliceBadge->setFixedSize(20, 20);
         m_sliceBadge->setAlignment(Qt::AlignCenter);
         m_sliceBadge->setTextFormat(Qt::RichText);  // slice letter may be HTML (#2606)
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_sliceBadge, "QLabel { background: {{color.background.2}}; color: {{color.text.primary}}; "
-            "border-radius: 3px; font-weight: bold; font-size: 11px; }");
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_sliceBadge, kIdleSliceBadge);
         row->addWidget(m_sliceBadge);
 
         // Tune-lock toggle (🔓 unlocked / 🔒 locked)
@@ -315,9 +330,9 @@ void RxApplet::buildUI()
         m_lockBtn->setCheckable(true);
         m_lockBtn->setFixedSize(20, 20);
         m_lockBtn->setFlat(true);
-        m_lockBtn->setStyleSheet(
+        ThemeManager::instance().applyStyleSheet(m_lockBtn,
             "QPushButton { font-size: 13px; padding: 0; }"
-            "QPushButton:checked { color: #4488ff; }");
+            "QPushButton:checked { color: {{color.tile.accent|#4488ff}}; }");
         connect(m_lockBtn, &QPushButton::toggled, this, [this](bool locked) {
             m_lockBtn->setText(locked ? "\U0001F512" : "\U0001F513");
             if (m_slice) m_slice->setLocked(locked);
@@ -328,10 +343,10 @@ void RxApplet::buildUI()
         m_rxAntBtn = new QPushButton("ANT1");
         m_rxAntBtn->setFlat(true);
         m_rxAntBtn->setFixedHeight(20);
-        m_rxAntBtn->setStyleSheet(
-            "QPushButton { color: #4488ff; background: transparent; border: none; "
+        ThemeManager::instance().applyStyleSheet(m_rxAntBtn,
+            "QPushButton { color: {{color.tile.accent|#4488ff}}; background: transparent; border: none; "
             "font-size: 10px; font-weight: bold; padding: 0 2px; }"
-            "QPushButton:hover { color: #66aaff; }");
+            "QPushButton:hover { color: {{color.tile.accent|#66aaff}}; }");
         connect(m_rxAntBtn, &QPushButton::clicked, this, [this] {
             if (!m_slice) {
                 return;
@@ -497,7 +512,7 @@ void RxApplet::buildUI()
         m_qskBtn->setFixedHeight(20);
         m_qskBtn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
         m_qskBtn->setEnabled(false);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_qskBtn, "QPushButton { color: {{color.text.secondary}}; background: transparent; border: none; "
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_qskBtn, "QPushButton { color: {{color.tile.keyInk|color.text.secondary}}; background: transparent; border: none; "
             "font-size: 10px; font-weight: bold; padding: 0 2px; }"
             "QPushButton:checked { color: #ffb800; }");
         row->addWidget(m_qskBtn);
@@ -514,10 +529,10 @@ void RxApplet::buildUI()
         // TX slice indicator badge — click to set this slice as TX
         m_txBadge = new QPushButton("TX");
         m_txBadge->setFixedSize(20, 20);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_txBadge, "QPushButton { background: {{color.meter.bar.fill}}; color: {{color.text.primary}}; "
-            "border-radius: 3px; border: none; font-weight: bold; font-size: 10px;"
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_txBadge, "QPushButton { background: {{color.meter.bar.fill}}; color: {{color.tile.keyInk|color.text.primary}}; "
+            "border-radius: {{sizing.key.radius|3}}px; border: none; font-weight: bold; font-size: 10px;"
             " padding: 0px; margin: 0px; }"
-            "QPushButton:hover { background: {{color.background.3}}; }");
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.3}}; }");
         connect(m_txBadge, &QPushButton::clicked, this, [this] {
             if (m_slice) m_slice->setTxSlice(!m_slice->isTxSlice());
         });
@@ -527,6 +542,7 @@ void RxApplet::buildUI()
         // Mode selector combo
         m_modeCombo = new GuardedComboBox;
         m_modeCombo->setFixedHeight(20);
+        m_modeCombo->setMaxVisibleItems(20);   // every mode without scrolling
         m_modeCombo->addItems(filterUnavailableDigitalVoiceModes(
             {"USB", "LSB", "CW", "AM", "SAM", "FM",
              "NFM", "DFM", "DSTR", "DIGU", "DIGL", "RTTY"}));
@@ -574,7 +590,7 @@ void RxApplet::buildUI()
         auto* freqEdit = new FreqLineEdit;
         m_freqEdit = freqEdit;
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_freqEdit, "QLineEdit { background: {{color.background.0}}; border: 1px solid {{color.accent}};"
-            " border-radius: 3px; color: #00e5ff; font-size: 20px;"
+            " border-radius: 3px; color: {{color.tile.accent|#00e5ff}}; font-size: 20px;"
             " font-family: {{font.family.freq}};"
             " font-weight: bold; padding: 0 4px; }");
         m_freqEdit->setAlignment(Qt::AlignRight);
@@ -637,7 +653,7 @@ void RxApplet::buildUI()
         auto* row = new QHBoxLayout;
         row->setSpacing(0);
         auto* lbl = new QLabel("STEP:");
-        lbl->setStyleSheet(kDimLabelStyle);
+        ThemeManager::instance().applyStyleSheet(lbl, kDimLabelStyle);
         lbl->setFixedWidth(34);
         row->addWidget(lbl);
 
@@ -808,7 +824,7 @@ void RxApplet::buildUI()
             auto* row = new QHBoxLayout;
             row->setSpacing(4);
             auto* lbl = new QLabel("Offset:");
-            lbl->setStyleSheet(kDimLabelStyle);
+            ThemeManager::instance().applyStyleSheet(lbl, kDimLabelStyle);
             row->addWidget(lbl);
 
             m_offsetSpin = new QDoubleSpinBox;
@@ -840,21 +856,20 @@ void RxApplet::buildUI()
             auto* row = new QHBoxLayout;
             row->setSpacing(2);
 
+            // Part of each key's one sheet: a sheet read back from the button has
+            // its tokens already resolved, outside the applet's scope.
+            const QString kOffsetKeyOff = QStringLiteral(
+                "QPushButton:disabled { color: {{color.tile.off|color.text.disabled}}; "
+                "background: {{color.tile.clear|color.background.2}}; }");
             m_offsetDown = mkToggle(QString::fromUtf8("\xe2\x88\x92")); // −
-            m_offsetDown->setStyleSheet(kButtonBase() + kBlueActive());
-            ThemeManager::instance().applyStyleSheet(m_offsetDown, m_offsetDown->styleSheet()
-                + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
-                                 "background: {{color.background.2}}; }"));
+            ThemeManager::instance().applyStyleSheet(m_offsetDown, kButtonBase() + kBlueActive() + kOffsetKeyOff);
             connect(m_offsetDown, &QPushButton::clicked, this, [this] {
                 applyOffsetDir("down");
             });
             row->addWidget(m_offsetDown);
 
             m_simplexBtn = mkToggle("Simplex");
-            m_simplexBtn->setStyleSheet(kButtonBase() + kBlueActive());
-            ThemeManager::instance().applyStyleSheet(m_simplexBtn, m_simplexBtn->styleSheet()
-                + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
-                                 "background: {{color.background.2}}; }"));
+            ThemeManager::instance().applyStyleSheet(m_simplexBtn, kButtonBase() + kBlueActive() + kOffsetKeyOff);
             m_simplexBtn->setChecked(true);
             connect(m_simplexBtn, &QPushButton::clicked, this, [this] {
                 applyOffsetDir("simplex");
@@ -862,10 +877,7 @@ void RxApplet::buildUI()
             row->addWidget(m_simplexBtn);
 
             m_offsetUp = mkToggle("+");
-            m_offsetUp->setStyleSheet(kButtonBase() + kBlueActive());
-            ThemeManager::instance().applyStyleSheet(m_offsetUp, m_offsetUp->styleSheet()
-                + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
-                                 "background: {{color.background.2}}; }"));
+            ThemeManager::instance().applyStyleSheet(m_offsetUp, kButtonBase() + kBlueActive() + kOffsetKeyOff);
             connect(m_offsetUp, &QPushButton::clicked, this, [this] {
                 applyOffsetDir("up");
             });
@@ -873,13 +885,10 @@ void RxApplet::buildUI()
 
             m_revBtn = mkToggle("REV");
             m_revBtn->setObjectName("rxFmReverseButton");
-            m_revBtn->setStyleSheet(kButtonBase() + kAmberActive);
             // The same :disabled rule its three neighbours carry. Without it a
             // gated-off REV is indistinguishable from a live one, which is the
             // "dead control that looks live" failure the gate exists to remove.
-            ThemeManager::instance().applyStyleSheet(m_revBtn, m_revBtn->styleSheet()
-                + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; "
-                                 "background: {{color.background.2}}; }"));
+            ThemeManager::instance().applyStyleSheet(m_revBtn, kButtonBase() + kAmberActive + kOffsetKeyOff);
             connect(m_revBtn, &QPushButton::toggled, this, [this](bool on) {
                 if (m_revBtn->signalsBlocked()) return;
                 if (!m_slice || usesTransmitFrequencyCheck()) return;
@@ -929,7 +938,7 @@ void RxApplet::buildUI()
         });
         m_muteBtn->setFixedSize(18, 18);
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_muteBtn, "QPushButton { background: transparent; border: none; font-size: 12px; padding: 0px; }"
-            "QPushButton:hover { background: {{color.background.1}}; border-radius: 3px; }");
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; border-radius: {{sizing.key.radius|3}}px; }");
         // Single click toggles this slice, double click all owned slices; the
         // single-click action is deferred by the double-click interval. The
         // icon flips on SliceModel::audioMuteChanged (radio ack), not on click.
@@ -968,7 +977,7 @@ void RxApplet::buildUI()
         row->setSpacing(4);
 
         auto* lLbl = new QLabel("L");
-        lLbl->setStyleSheet(kDimLabelStyle);
+        ThemeManager::instance().applyStyleSheet(lLbl, kDimLabelStyle);
         row->addWidget(lLbl);
 
         m_panSlider = new CenterMarkSlider(50, Qt::Horizontal);
@@ -978,7 +987,7 @@ void RxApplet::buildUI()
         row->addWidget(m_panSlider, 1);
 
         auto* rLbl = new QLabel("R");
-        rLbl->setStyleSheet(kDimLabelStyle);
+        ThemeManager::instance().applyStyleSheet(rLbl, kDimLabelStyle);
         row->addWidget(rLbl);
 
         connect(m_panSlider, &QSlider::valueChanged, this, [this](int v) {
@@ -1155,11 +1164,11 @@ void RxApplet::buildUI()
         row->setSpacing(0);
 
         m_ritOnBtn = mkToggle("RIT");
-        m_ritOnBtn->setStyleSheet(kButtonBase() + kAmberActive);
+        ThemeManager::instance().applyStyleSheet(m_ritOnBtn, kButtonBase() + kAmberActive);
         row->addWidget(m_ritOnBtn);
 
         m_ritZero = new QPushButton("0");
-        m_ritZero->setStyleSheet(
+        ThemeManager::instance().applyStyleSheet(m_ritZero,
             kButtonBase() + "QPushButton { padding: 1px 4px; }");
         connect(m_ritZero, &QPushButton::clicked, this, [this] {
             if (m_slice) m_slice->setRit(m_ritOnBtn->isChecked(), 0);
@@ -1207,11 +1216,11 @@ void RxApplet::buildUI()
         row->setSpacing(0);
 
         m_xitOnBtn = mkToggle("XIT");
-        m_xitOnBtn->setStyleSheet(kButtonBase() + kAmberActive);
+        ThemeManager::instance().applyStyleSheet(m_xitOnBtn, kButtonBase() + kAmberActive);
         row->addWidget(m_xitOnBtn);
 
         m_xitZero = new QPushButton("0");
-        m_xitZero->setStyleSheet(
+        ThemeManager::instance().applyStyleSheet(m_xitZero,
             kButtonBase() + "QPushButton { padding: 1px 4px; }");
         connect(m_xitZero, &QPushButton::clicked, this, [this] {
             if (m_slice) m_slice->setXit(m_xitOnBtn->isChecked(), 0);
@@ -1370,24 +1379,24 @@ void RxApplet::applySqlModeVisuals()
     switch (m_sqlMode) {
     case SqlMode::Off:
         m_sqlBtn->setText("SQL");
-        m_sqlBtn->setStyleSheet(kButtonBase() + kDisabledBtn);
+        ThemeManager::instance().applyStyleSheet(m_sqlBtn, kButtonBase() + kDisabledBtn);
         break;
     case SqlMode::Manual:
         m_sqlBtn->setText("SQL");
-        m_sqlBtn->setStyleSheet(
-            "QPushButton { background: #006040; color: #00ff88; "
-            "border: 1px solid #00a060; border-radius: 3px; "
+        ThemeManager::instance().applyStyleSheet(m_sqlBtn,
+            "QPushButton { background: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}}; "
+            "border: 1px solid {{color.tile.goodEdge|#00a060}}; border-radius: {{sizing.key.radius|3}}px; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-            "QPushButton:hover { background: #007050; }"
+            "QPushButton:hover { background: {{color.tile.goodHover|#007050}}; }"
             + kDisabledBtn);
         break;
     case SqlMode::Auto:
         m_sqlBtn->setText("AUTO");
-        m_sqlBtn->setStyleSheet(
-            "QPushButton { background: #604000; color: #ffb800; "
-            "border: 1px solid #906000; border-radius: 3px; "
+        ThemeManager::instance().applyStyleSheet(m_sqlBtn,
+            "QPushButton { background: {{color.tile.warn|#604000}}; color: {{color.tile.warnInk|#ffb800}}; "
+            "border: 1px solid {{color.tile.warnEdge|#906000}}; border-radius: {{sizing.key.radius|3}}px; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
-            "QPushButton:hover { background: #705000; }"
+            "QPushButton:hover { background: {{color.tile.warnHover|#705000}}; }"
             + kDisabledBtn);
         break;
     }
@@ -1945,15 +1954,8 @@ void RxApplet::setMaxSlices(int maxSlices)
         //   - "foreign" : another Multi-Flex client owns this slot (#2606,
         //                 dimmer than empty so it reads as "taken, not yours")
         //   - "ours"    : enabled, can be selected; uses the per-slice color
-        btn->setStyleSheet(
-            QString("QToolButton { background: #2a2a2a; color: %1; border: 1px solid %1; "
-                    "border-radius: 3px; font-weight: bold; font-size: 10px; padding: 0; }"
-                    "QToolButton:checked { background: %1; color: #000000; }"
-                    "QToolButton:disabled { background: #1a1a1a; color: #444444; "
-                    "border-color: #333333; }"
-                    "QToolButton[slotState=\"foreign\"] { background: #1f1f1f; "
-                    "color: #707070; border-color: #555555; }")
-                .arg(color));
+        ThemeManager::instance().applyStyleSheet(btn,
+            sliceButtonStyle(color));
 
         m_sliceGroup->addButton(btn, i);
         targetLayout->insertWidget(insertIdx + i, btn);
@@ -2042,15 +2044,7 @@ void RxApplet::updateSliceButtons(const QList<SliceModel*>& slices, int activeSl
 
     auto buildButtonStyle = [](int colourIdx) {
         const QString color = SliceColorManager::instance().hexActive(colourIdx);
-        return QString(
-            "QToolButton { background: #2a2a2a; color: %1; border: 1px solid %1; "
-            "border-radius: 3px; font-weight: bold; font-size: 10px; padding: 0; }"
-            "QToolButton:checked { background: %1; color: #000000; }"
-            "QToolButton:disabled { background: #1a1a1a; color: #444444; "
-            "border-color: #333333; }"
-            "QToolButton[slotState=\"foreign\"] { background: #1f1f1f; "
-            "color: #707070; border-color: #555555; }")
-            .arg(color);
+        return sliceButtonStyle(color);
     };
 
     // Skip the stylesheet rebuild when a button's colour index is unchanged
@@ -2067,7 +2061,7 @@ void RxApplet::updateSliceButtons(const QList<SliceModel*>& slices, int activeSl
         }
         btn->setProperty("colourIdx", colourIdx);
         btn->setProperty("sliceButtonsDimmed", false);
-        btn->setStyleSheet(stylesheet);
+        ThemeManager::instance().applyStyleSheet(btn, stylesheet);
     };
 
     for (int btnPos = 0; btnPos < m_sliceBtns.size(); ++btnPos) {
@@ -2807,7 +2801,7 @@ void RxApplet::connectSlice(SliceModel* s)
     const int sid = s->sliceId();
     // Colour pairs with the visible letter — see SliceLabel::displayColorIndex.
     const int colourIdx = SliceLabel::displayColorIndex(sid, s->letter());
-    m_sliceBadge->setStyleSheet(
+    ThemeManager::instance().applyStyleSheet(m_sliceBadge,
         QString("QLabel { background: %1; color: #000000; "
                 "border-radius: 3px; font-weight: bold; font-size: 11px; }")
             .arg(SliceColorManager::instance().hexActive(colourIdx)));
@@ -2871,15 +2865,15 @@ void RxApplet::connectSlice(SliceModel* s)
 
     // TX slice badge
     auto updateTxBadge = [this](bool tx) {
-        m_txBadge->setStyleSheet(tx
-            ? "QPushButton { background: #c03030; color: #ffffff; "
-              "border-radius: 3px; border: none; font-weight: bold; font-size: 10px;"
+        ThemeManager::instance().applyStyleSheet(m_txBadge, tx
+            ? "QPushButton { background: {{color.tile.danger|#c03030}}; color: {{color.tile.dangerInk|#ffffff}}; "
+              "border-radius: {{sizing.key.radius|3}}px; border: none; font-weight: bold; font-size: 10px;"
               " padding: 0px; margin: 0px; }"
-              "QPushButton:hover { background: #d04040; }"
-            : "QPushButton { background: #405060; color: #ffffff; "
-              "border-radius: 3px; border: none; font-weight: bold; font-size: 10px;"
+              "QPushButton:hover { background: {{color.tile.dangerHover|#d04040}}; }"
+            : "QPushButton { background: {{color.tile.key|#405060}}; color: {{color.tile.keyInk|#ffffff}}; "
+              "border-radius: {{sizing.key.radius|3}}px; border: none; font-weight: bold; font-size: 10px;"
               " padding: 0px; margin: 0px; }"
-              "QPushButton:hover { background: #506070; }");
+              "QPushButton:hover { background: {{color.tile.keyHover|#506070}}; }");
     };
     updateTxBadge(s->isTxSlice());
     connect(s, &SliceModel::txSliceChanged, this, updateTxBadge);
@@ -3329,7 +3323,7 @@ void RxApplet::applyFilterPreset(int widthHz)
 
     const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
         m_slice->mode(), widthHz,
-        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
 
     if (acceptsFilterEdges(edges.lo, edges.hi)) {
         m_slice->setFilterWidth(edges.lo, edges.hi);
@@ -3371,7 +3365,7 @@ bool RxApplet::applyNearestFilterWidth(int widthHz)
     }
     const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
         m_slice->mode(), width,
-        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
     if (!acceptsFilterEdges(edges.lo, edges.hi)) return false;
     m_slice->setFilterWidth(edges.lo, edges.hi);
     return true;
@@ -3396,7 +3390,7 @@ ModeFilters::Edges RxApplet::filterPresetEdges(int index) const
     }
     return ModeFilters::edgesForWidth(
         m_slice->mode(), effectiveFilterWidths()[index],
-        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+        {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
 }
 
 void RxApplet::activateFilterPreset(int index)
@@ -3498,7 +3492,7 @@ void RxApplet::updateFilterButtons()
                 if (!ok || w <= 0) continue;
                 const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
                     m_slice->mode(), w,
-                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
                 if (!acceptsFilterEdges(edges.lo, edges.hi)) {
                     continue;
                 }
@@ -3610,7 +3604,7 @@ void RxApplet::updateModeSettings(const QString& mode)
                 if (!ok || w <= 0) continue;
                 const ModeFilters::Edges edges = ModeFilters::edgesForWidth(
                     m_slice->mode(), w,
-                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift()});
+                    {m_slice->diguOffset(), m_slice->diglOffset(), m_slice->rttyShift(), m_slice->rttyCarrierLowCutHz()});
                 if (!acceptsFilterEdges(edges.lo, edges.hi)) {
                     continue;
                 }
@@ -3668,11 +3662,9 @@ void RxApplet::updateModeSettings(const QString& mode)
         if (m_slice->displayAutoSquelch() || m_sqlMode == SqlMode::Auto) {
             m_slice->setRestoreManualSquelchAfterMode(true);
         }
-        // RAD2 lands in the digital family via ModeFamily::isDigital(), same
-        // reasoning as the ModeFilterPresets.cpp squelch/filter generalizations.
+        // RAD2 counts as a decoder mode here, though it transmits the microphone.
         if ((m_slice->receiveSquelchOn() || m_sqlMode == SqlMode::Auto)
-            && (ModeFamily::isDigital(mode) || mode == "RTTY"
-                || mode == "DFM")) {
+            && (isDecoderDataMode(mode) || isDataMode(mode))) {
             m_slice->suspendSquelchForDataMode();
         }
         setSqlMode(SqlMode::Off, /*propagateToRadio=*/false);
@@ -3818,7 +3810,7 @@ void RxApplet::rebuildFilterButtons()
         }
         // Three preset columns must leave room for the 60 px AGC slider
         // and Auto button within the dock's 248 px viewport.
-        btn->setStyleSheet(kButtonBase() + kBlueActive()
+        ThemeManager::instance().applyStyleSheet(btn, kButtonBase() + kBlueActive()
             + QStringLiteral("QPushButton { padding: 1px; }"));
         connect(btn, &QPushButton::clicked, this,
                 [this, i](bool) { activateFilterPreset(i); });
@@ -4286,16 +4278,18 @@ void RxApplet::setSliceButtonsDimmed(bool dim)
         btn->setProperty("sliceButtonsDimmed", false);
         const QVariant normal = btn->property("normalStyleSheet");
         if (normal.isValid()) {
-            btn->setStyleSheet(normal.toString());
+            ThemeManager::instance().applyStyleSheet(btn, normal.toString());
         }
     }
     if (m_sliceBadge) {
         const QVariant cached = m_sliceBadge->property("originalStyleSheet");
         if (cached.isNull()) {
-            m_sliceBadge->setProperty("originalStyleSheet",
-                                       m_sliceBadge->styleSheet());
+            // The idle sheet is kept unresolved, so it follows a theme change.
+            const QString sheet = m_sliceBadge->styleSheet();
+            const bool idle = sheet == ThemeManager::instance().resolveFor(m_sliceBadge, kIdleSliceBadge);
+            m_sliceBadge->setProperty("originalStyleSheet", idle ? kIdleSliceBadge : sheet);
         }
-        m_sliceBadge->setStyleSheet(
+        ThemeManager::instance().applyStyleSheet(m_sliceBadge,
             m_sliceBadge->property("originalStyleSheet").toString());
     }
 }

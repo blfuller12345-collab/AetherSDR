@@ -97,6 +97,7 @@ public:
 
     bool  isSynced() const;
     float snrDb() const;
+    int   tuneHint() const;
 
     // False in a build without third_party/radae_v2, where start() always fails.
     static bool isAvailable();
@@ -225,9 +226,9 @@ signals:
     void syncChanged(bool synced);
     void snrChanged(float snrDb);
     void freqOffsetChanged(float hz);
-    // Which way a signal that cannot be locked to is off: +1 too high, -1 too low,
-    // 0 nothing to say.
-    void mistuneChanged(int direction);
+    // Mistune direction from rade_mistune(): +1 signal too high (tune up),
+    // -1 signal too low (tune down), 0 none (synced, silent, or transmitting).
+    void tuneHintChanged(int direction);
 
     // One raw inline-data symbol per decoded step (§9.2). Emitted undecoded and
     // unframed deliberately — see setTxCallsign().
@@ -257,6 +258,7 @@ private:
 
     void resetRxText();
     void queueSpeech(const QByteArray& stereo24k);
+    void setTuneHint(int direction);
     void encodePendingFeatures(bool drain);
     void queueModem(const float* modem8k, int count);
     void serveTick(int samples);
@@ -311,8 +313,8 @@ private:
     bool  m_textStaleAfterTx = false;  // reset text on the first receive after an over
 
     bool  m_synced = false;
-    int   m_mistune = 0;
     std::atomic<float> m_snrDb{0.0f};  // written on the codec thread, read from any
+    std::atomic<int>   m_tuneHint{0};  // -1 tune down, 0 none, +1 tune up
 
     // Gain applied to transmitted modem audio (1.0 = what rade_tx produces).
     // See start() — set from AETHER_RADE_V2_TX_PEAK_DBFS.

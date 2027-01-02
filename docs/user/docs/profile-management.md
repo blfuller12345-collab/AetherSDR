@@ -65,7 +65,7 @@ With **Profiles → Restore Last Session on Startup** ticked, AetherSDR asks the
 
 On each profile tab:
 
-<img src="/img/screens/profile-manager.png" width="460" alt="Profile Manager window with a round close button in its top-right corner and tabs Global, Transmit, Microphone, CW and Auto-Save, on Global. A New Profile Name field sits above Load, Save and Delete buttons, and a list of the radio's global profiles: 20m CW, 20m Phone, 40m Phone, 80m Phone, BCSO, macOS_default_Profile, NIRG, SO2RDefault and VHF." />
+<img src="/img/screens/profile-manager.png" width="460" alt="Profile Manager window with a round close button in its top-right corner and tabs Global, Transmit, Microphone, CW and Auto-Save, on Global. A New Profile Name field sits above Load, Save and Delete buttons, and a list of the radio's global profiles, holding SO2RDefault." />
 
 *The Profile Manager, listing the global profiles stored in the radio.*
 

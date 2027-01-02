@@ -1,7 +1,10 @@
 #pragma once
 
+#include "StageControls.h"
+
 #include <QWidget>
 
+class QHBoxLayout;
 class QPushButton;
 class QLabel;
 class QSlider;
@@ -23,8 +26,10 @@ class StripWaveformPanel : public QWidget {
 public:
     enum class Side { Tx, Rx };
 
-    explicit StripWaveformPanel(AudioEngine* engine,
-                                QWidget* parent = nullptr);
+    // Light draws the title row's controls as
+    // AetherTX's pages do.
+    explicit StripWaveformPanel(AudioEngine* engine, QWidget* parent = nullptr,
+                                StageLook look = StageLook::Classic);
     ~StripWaveformPanel() override;
 
     void showForTx();
@@ -38,13 +43,18 @@ private:
     void cycleViewMode();
     void applyViewMode();
     void applyWindowSec(int sec);
+    // AetherRX: zoom and window fill the row, without the title.
+    void addZoom();
     QString windowSettingsKey() const;
 
     AudioEngine*    m_audio{nullptr};
+    StageLook       m_look{StageLook::Classic};
     Side            m_side{Side::Tx};
     QWidget*        m_titleBar{nullptr};   // EditorFramelessTitleBar*
     WaveformWidget* m_waveform{nullptr};
+    QHBoxLayout*    m_titleRow{nullptr};
     QPushButton*    m_modeBtn{nullptr};
+    QSlider*        m_zoomSlider{nullptr};   // AetherRX only
     QSlider*        m_windowSlider{nullptr};
     QLabel*         m_windowLbl{nullptr};
     int             m_modeIdx{1};   // 0=Scope, 1=Envelope, 2=History

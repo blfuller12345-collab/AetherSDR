@@ -1,6 +1,7 @@
 #include "ClientEqCurveWidget.h"
 #include "PanelTick.h"
 #include "core/ClientEq.h"
+#include "TileGlass.h"
 
 #include <QPainter>
 #include <QPaintEvent>
@@ -74,11 +75,18 @@ QColor ClientEqCurveWidget::bandColor(int bandIdx)
     return kPalette[static_cast<size_t>(bandIdx) % kPalette.size()];
 }
 
-ClientEqCurveWidget::ClientEqCurveWidget(QWidget* parent) : QWidget(parent)
+ClientEqCurveWidget::ClientEqCurveWidget(QWidget* parent)
+    : QWidget(parent)
+    , m_peakHoldFrameMs(1000 / kPanelTickHz)
 {
     setMinimumHeight(80);
     setAttribute(Qt::WA_OpaquePaintEvent, false);
     m_perfSince.start();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
+        m_backgroundCacheValid = false;
+        m_responseCacheValid = false;
+        update();
+    });
 }
 
 void ClientEqCurveWidget::setEq(ClientEq* eq)
@@ -118,8 +126,8 @@ void ClientEqCurveWidget::setFftBinsDb(const std::vector<float>& binsDb,
     // frame rather than the whole elapsed time, so the trail does not fall
     // off a cliff on the way back.
     const qint64 sinceMs = m_peakHoldClock.isValid()
-        ? std::clamp<qint64>(m_peakHoldClock.restart(), 1, 1000 / kPanelTickHz)
-        : (m_peakHoldClock.start(), 1000 / kPanelTickHz);
+        ? std::clamp<qint64>(m_peakHoldClock.restart(), 1, m_peakHoldFrameMs)
+        : (m_peakHoldClock.start(), m_peakHoldFrameMs);
     if (m_peakHoldDb.size() != m_fftBinsDb.size()) {
         m_peakHoldDb.assign(m_fftBinsDb.size(), kPeakFloorDb);
     }
@@ -250,6 +258,17 @@ const QStringList& ClientEqCurveWidget::referenceCurveIds()
         return out;
     }();
     return ids;
+}
+
+QList<QPointF> ClientEqCurveWidget::referenceCurve(const QString& id)
+{
+    QList<QPointF> points;
+    if (const RefPreset* preset = findPreset(id)) {
+        for (int i = 0; i < preset->count; ++i) {
+            points << QPointF(preset->pts[i].hz, preset->pts[i].db);
+        }
+    }
+    return points;
 }
 
 void ClientEqCurveWidget::setReferenceCurvePreset(const QString& id)
@@ -411,11 +430,13 @@ float ClientEqCurveWidget::yToDb(float y) const
 void ClientEqCurveWidget::drawBackground(QPainter& p, const QRect& r) const
 {
     // Background/grid/filter guides/labels stay behind the live analyzer.
-    p.fillRect(r, QColor("#0a0a18"));
+    if (!tileglass::drawWell(p, this, r)) {
+        p.fillRect(r, QColor("#0a0a18"));
+    }
 
     // Minor grid — dB lines at ±6, ±12 dB.
     {
-        QPen pen(QColor("#1a2a38"));
+        QPen pen(tileglass::color(this, "line", QColor("#1a2a38")));
         pen.setWidth(1);
         p.setPen(pen);
         for (float db : { -12.0f, -6.0f, 0.0f, 6.0f, 12.0f }) {
@@ -426,7 +447,7 @@ void ClientEqCurveWidget::drawBackground(QPainter& p, const QRect& r) const
 
     // Main freq gridlines.
     {
-        QPen pen(QColor("#203040"));
+        QPen pen(tileglass::color(this, "line", QColor("#203040")));
         pen.setWidth(1);
         p.setPen(pen);
         for (float hz : kGridFreqs) {
@@ -437,7 +458,7 @@ void ClientEqCurveWidget::drawBackground(QPainter& p, const QRect& r) const
 
     // 0 dB reference line — slightly brighter.
     {
-        QPen pen(QColor("#304050"));
+        QPen pen(tileglass::color(this, "lineHi", QColor("#304050")));
         pen.setWidth(1);
         p.setPen(pen);
         const float y = dbToY(0.0f);
@@ -469,7 +490,7 @@ void ClientEqCurveWidget::drawBackground(QPainter& p, const QRect& r) const
         QFont f = p.font();
         f.setPointSizeF(7.0);
         p.setFont(f);
-        p.setPen(QColor("#506070"));
+        p.setPen(tileglass::color(this, "muted", QColor("#506070")));
         const int fh = p.fontMetrics().height();
         for (float hz : kGridFreqs) {
             const QString lbl = freqLabel(hz);
@@ -507,7 +528,7 @@ void ClientEqCurveWidget::drawResponse(QPainter& p, const QRect& r,
     }
 
     if (!key.eq || key.activeBandCount == 0) {
-        p.setPen(QColor("#405060"));
+        p.setPen(tileglass::color(this, "muted", QColor("#405060")));
         QFont f = p.font();
         f.setPointSizeF(8.0);
         p.setFont(f);
@@ -610,7 +631,8 @@ void ClientEqCurveWidget::drawResponse(QPainter& p, const QRect& r,
     // Summed curve — bolder stroke in slightly saturated cyan when enabled,
     // dimmed when bypassed.
     {
-        QColor c = eqOn ? QColor("#00b4d8") : QColor("#506070");
+        QColor c = eqOn ? tileglass::color(this, "accent", QColor("#00b4d8"))
+                        : tileglass::color(this, "muted", QColor("#506070"));
         QPen pen(c);
         pen.setWidthF(1.6);
         pen.setCapStyle(Qt::RoundCap);
@@ -622,7 +644,11 @@ void ClientEqCurveWidget::drawResponse(QPainter& p, const QRect& r,
             if (x == 0) path.moveTo(x, y);
             else        path.lineTo(x, y);
         }
-        p.drawPath(path);
+        if (eqOn && tileglass::active(this)) {
+            tileglass::drawLight(p, path, c, 1.6);
+        } else {
+            p.drawPath(path);
+        }
     }
 
     // Band handles — small filled circles at each band's (freq, gain).
@@ -849,6 +875,14 @@ void ClientEqCurveWidget::paintEvent(QPaintEvent* /*ev*/)
     const quint64 elapsedUs = static_cast<quint64>(paintTimer.nsecsElapsed() / 1000);
     m_perfStats.paintUsTotal += elapsedUs;
     m_perfStats.paintUsMax = std::max(m_perfStats.paintUsMax, elapsedUs);
+}
+
+void ClientEqCurveWidget::countPaint(quint64 us, bool rebuilt)
+{
+    ++m_perfStats.paints;
+    m_perfStats.paintUsTotal += us;
+    m_perfStats.paintUsMax = std::max(m_perfStats.paintUsMax, us);
+    ++(rebuilt ? m_perfStats.responseCacheRebuilds : m_perfStats.responseCacheHits);
 }
 
 void ClientEqCurveWidget::resetPerfStats()

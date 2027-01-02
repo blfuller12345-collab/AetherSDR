@@ -16,6 +16,11 @@ DaxIqChannelLease::~DaxIqChannelLease()
     release();
 }
 
+std::shared_ptr<DaxIqChannelLease> DaxIqChannelLease::shared(RadioModel& radio, int channel)
+{
+    return {new DaxIqChannelLease(radio, channel), [](DaxIqChannelLease* lease) { lease->deleteLater(); }};
+}
+
 bool DaxIqChannelLease::acquire(const QString& panId, PanBinder binder)
 {
     release();
@@ -35,6 +40,11 @@ bool DaxIqChannelLease::acquire(const QString& panId, PanBinder binder)
     m_panConfirmed = false;
     m_waiting = ourRemoval;
     connect(m_daxIq, &DaxIqModel::iqSamplesReady, this, &DaxIqChannelLease::onIqSamples);
+    connect(m_daxIq, &DaxIqModel::iqGap, this, [this](int channel) {
+        if (channel == m_channel && m_held) {
+            emit iqGap();
+        }
+    });
     connect(m_daxIq, &DaxIqModel::streamChanged, this, &DaxIqChannelLease::onStreamChanged);
     if (!m_waiting && !requestStream()) {
         disconnect(m_daxIq, nullptr, this, nullptr);
@@ -110,11 +120,11 @@ void DaxIqChannelLease::rebindPan(const QString& panId, PanBinder binder)
     onStreamChanged(m_channel);
 }
 
-void DaxIqChannelLease::onIqSamples(int channel, QVector<float> iq, int sampleRate)
+void DaxIqChannelLease::onIqSamples(int channel, QVector<float> iq, int sampleRate, qint64 radioTimeNs)
 {
     // Until the radio confirms the binding this could be another pan's IQ.
     if (channel == m_channel && stillOwner() && m_panConfirmed) {
-        emit iqSamples(std::move(iq), sampleRate);
+        emit iqSamples(std::move(iq), sampleRate, radioTimeNs);
     }
 }
 

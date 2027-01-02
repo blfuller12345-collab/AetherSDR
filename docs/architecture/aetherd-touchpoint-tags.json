@@ -239,6 +239,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/AetherAgcController.h": {
+  "tag": "universal",
+  "note": "Owner of the client-side AGC (AetherAGC): hands one slice's AGC over and back through SliceModel, gated by RadioModel state and capabilities; no wire text, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/AgcTCalibrator.h": {
   "tag": "universal",
   "note": "Engine algo sweeping slice AGC threshold vs audio RMS/S-meter to recommend a value; only canonical state.",
@@ -368,6 +374,30 @@
  "core/ClientReverb.h": {
   "tag": "universal",
   "note": "Client TX-chain Freeverb DSP (size/decay/damping/predelay/mix + meters); radio-agnostic engine DSP feature.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/ClientCfc.h": {
+  "tag": "universal",
+  "note": "Client TX-chain CFC multiband compressor (WDSP cfcomp used standalone; curves, pre-comp, post-EQ, FFT size + live compression); radio-agnostic engine DSP feature.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/ClientCfcJson.h": {
+  "tag": "universal",
+  "note": "ClientCfc's one-object JSON shape shared by its settings key and TX profiles/presets; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/ClientMultiband.h": {
+  "tag": "universal",
+  "note": "Client TX-chain four-band compressor (Linkwitz-Riley split, Amount, per-band curve, solo kept off the air + live snapshot); radio-agnostic engine DSP feature.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/ClientMultibandJson.h": {
+  "tag": "universal",
+  "note": "ClientMultiband's one-object JSON shape shared by its settings key and TX profiles/presets; radio-agnostic.",
   "split": "",
   "confidence": "high"
  },
@@ -644,6 +674,12 @@
  "core/MqttAntennaAlias.h": {
   "tag": "ui-support",
   "note": "MQTT topic parsing/queue for antenna-alias pushes from a broker; external integration plumbing, not radio state",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/MqttRotorHeading.h": {
+  "tag": "ui-support",
+  "note": "MQTT payload parsing for a station controller's beam heading; external integration plumbing, not radio state",
   "split": "",
   "confidence": "high"
  },
@@ -926,6 +962,12 @@
  "core/SignalClassifier.h": {
   "tag": "universal",
   "note": "ONNX CNN voice/carrier classifier over spectrogram patches; radio-agnostic engine DSP/analysis feature",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/PathForecastLayerModel.h": {
+  "tag": "universal",
+  "note": "AetherMap's path forecast: opt-in report history, saved choices and calculations; reads callsign and transmit state, sends nothing",
   "split": "",
   "confidence": "high"
  },
@@ -1229,6 +1271,24 @@
   "split": "",
   "confidence": "high"
  },
+ "models/OnAirMonitor.h": {
+  "tag": "universal",
+  "note": "REC and PLAY for both versions of a recording: what AetherTX sent, and what the radio put out as heard through TxLinearityModel's feedback. Waits for the operator's transmission; cannot key. No radio type",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/TxLinearityRun.h": {
+  "tag": "universal",
+  "note": "A finished linearity run as plain data: spectrum, products, power and the settings it was made with, for the A/B report. No radio type",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/TxLinearityModel.h": {
+  "tag": "mixed(flex)",
+  "note": "Transmit linearity check: the live measurement of the operator's signal, the two-tone test through TxController, and the DAX IQ feedback both read. The GUI's one touchpoint for either view",
+  "split": "Analysis, interlocks and test state = core-profile; feedback through DAX IQ and the pan binding = flex, via DaxIqChannelLease. Command encoding is behind IRadioBackend.",
+  "confidence": "high"
+ },
  "models/CquamModel.h": {
   "tag": "mixed(flex)",
   "note": "Runs C-QUAM AM stereo for one slice: picks the IQ source, owns the decoder and DAX IQ lease, and holds the radio muted only while decoded stereo replaces it. The GUI's only C-QUAM touchpoint",
@@ -1262,6 +1322,108 @@
  "models/FlexWaveformModel.h": {
   "tag": "vendor(flex)",
   "note": "Flex waveform/WFP status mirror with typed management intents; the backend encodes commands.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8AlertPlayer.h": {
+  "tag": "ui-support",
+  "note": "FT8/FT4 alert sounds: plays short built-in tones on the desktop's audio output; no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Alerts.h": {
+  "tag": "ui-support",
+  "note": "FT8/FT4 alert rules (My Call, CQ, new DXCC ...) deciding which decode sounds an alert; presentation of decodes, no radio state.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "models/Ft8DecodeFilter.h": {
+  "tag": "universal",
+  "note": "WSJT-X decode filters (hide, show-only, CQ only, ignore lists) applied to decoded messages; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8FalseDecodeFilter.h": {
+  "tag": "universal",
+  "note": "WSJT-X false-decode checks (ALLCALL7, callsign sanity) on jt9 output; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8FrequencyList.h": {
+  "tag": "universal",
+  "note": "FT8/FT4 working frequencies per band and IARU region (WSJT-X's list); canonical frequency data, no vendor ties.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Highlighter.h": {
+  "tag": "ui-support",
+  "note": "Colors decodes by WSJT-X's highlight rules for the tables, waterfall labels and map; presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Jt9Version.h": {
+  "tag": "universal",
+  "note": "Which WSJT-X release an installed jt9 came from (read beside it, never by launching WSJT-X) and the supported set; decoder support, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8LotwUsers.h": {
+  "tag": "ui-support",
+  "note": "The LoTW users list (download and lookup) for highlighting; external reference data, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8MapSelection.h": {
+  "tag": "ui-support",
+  "note": "Which stations the FT8/FT4 map shows (time span, highlighted or CQs only); presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Message.h": {
+  "tag": "universal",
+  "note": "Parses FT8/FT4 message text (calls, grids, reports, CQ forms); radio-agnostic protocol logic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Mode.h": {
+  "tag": "universal",
+  "note": "FT8 and FT4 mode facts (slot length, samples, names); radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8ReceiveModel.h": {
+  "tag": "universal",
+  "note": "The FT8/FT4 receive model: cuts receive audio into UTC slots, hands them to a decoder (Ft8Decoder), and saves and replays slots. Receive audio arrives through DecoderAudioModel; no transmit path.",
+  "split": "",
+  "confidence": "medium"
+ },
+ "models/Ft8ReplayFile.h": {
+  "tag": "universal",
+  "note": "Reads saved slot .wav files for replay through jt9; radio-agnostic.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8RxPaneRule.h": {
+  "tag": "ui-support",
+  "note": "Which decodes the RX/QSO pane shows; presentation, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8Saver.h": {
+  "tag": "universal",
+  "note": "Writes ALL.TXT and the slot .wav files, and removes old ones; radio-agnostic record keeping.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8ToolConfig.h": {
+  "tag": "ui-support",
+  "note": "The FT8/FT4 tool's settings (one nested AppSettings object); client-side persistence, not radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/Ft8WsjtxCredit.h": {
+  "tag": "ui-support",
+  "note": "WSJT-X's copyright notice and the short credit shown in the FT8/FT4 window; text only.",
   "split": "",
   "confidence": "high"
  },
@@ -1376,6 +1538,12 @@
  "models/SwrSweepTarget.h": {
   "tag": "universal",
   "note": "AetherSweep checks the original radio session, TX slice and tuner identity and requires confirmed bypass and receive state through the shared models.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/TerrainAnalysisModel.h": {
+  "tag": "universal",
+  "note": "Terrain Analysis: terrain profile, antenna and calculated patterns; reads the radio's GPS position, sends nothing",
   "split": "",
   "confidence": "high"
  },
@@ -1621,7 +1789,7 @@
  },
  "core/backends/sim/DemoRadioConstants.h": {
   "tag": "vendor(sim)",
-  "note": "Backend-only Demo identity, synthetic Flex waterfall rate and pan span; shared compatibility data, not a general engine API.",
+  "note": "Backend-only Demo identity, waterfall rate and pan span; shared compatibility data, not a general engine API.",
   "split": "",
   "confidence": "high"
  },
@@ -1676,6 +1844,12 @@
  "models/SliceLinkPolicy.h": {
   "tag": "universal",
   "note": "Pure decision logic for Slice Link (cross-panadapter VFO link) \u2014 echo classification on integer Hz, no QObject, no I/O, no model access. Canonical slice state only.",
+  "split": "",
+  "confidence": "high"
+ },
+ "models/DiversityModel.h": {
+  "tag": "universal",
+  "note": "Owner of Auto ESC: lends and returns the second slice and antenna IQ through RadioModel, SliceModel and IRadioBackend, gated by the DiversityControl capability; no wire text, no vendor ties.",
   "split": "",
   "confidence": "high"
  },
@@ -1766,6 +1940,12 @@
  "core/CtcssTones.h": {
   "tag": "universal",
   "note": "Canonical CTCSS tone vocabulary shared by operator controls and automation validation. Radio-family-neutral state and validation data.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/CtyDatParser.h": {
+  "tag": "universal",
+  "note": "cty.dat (AD1C) prefix and exact-call parser: a call to its DXCC entity, continent and zones; radio-agnostic reference data.",
   "split": "",
   "confidence": "high"
  },
@@ -1901,6 +2081,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/RecordingSender.h": {
+  "tag": "universal",
+  "note": "AetherTX's SEND: transmits the recording once through the voice keyer's route and transmitter, with its stop rules and the hand-over to the operator's microphone. No radio type",
+  "split": "",
+  "confidence": "high"
+ },
  "models/RttyRxModel.h": {
   "tag": "universal",
   "note": "Receive RTTY backend facade over generic 24 kHz decoder PCM: tone, baud and REV setters in, text and statistics out; decoder workers remain private.",
@@ -1946,6 +2132,18 @@
  "core/dsp/SpectrumTemporalAverage.h": {
   "tag": "ui-support",
   "note": "Temporal averaging of the frames the mini-pan draws, with its own FFT AVG setting; pure DSP on the drawn trace, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/dsp/NrTap.h": {
+  "tag": "universal",
+  "note": "The received audio before and after the client noise reduction, as plain samples for AetherRX's picture. No DSP of its own, no radio surface.",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/dsp/ClarityLive.h": {
+  "tag": "universal",
+  "note": "One reading of the AetherTX AetherVoice stage for its page: band centers, gains and levels as plain values. No DSP, no radio surface; copied out through AudioEngine.",
   "split": "",
   "confidence": "high"
  },
@@ -2081,6 +2279,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/PassiveAmpModel.h": {
+  "tag": "universal",
+  "note": "Passive amplifier with no data link: its configuration, the bundled preset parser and an output estimate from the radio's forward power and a per-band gain. No protocol, transport or vendor ties; presets are data.",
+  "split": "",
+  "confidence": "high"
+ },
  "models/Kxpa100Types.h": {
   "tag": "peripheral(elecraft)",
   "note": "Typed KXPA100 accessory state, configuration, backup and fault records; no radio-family protocol.",
@@ -2165,6 +2369,24 @@
   "split": "",
   "confidence": "high"
  },
+ "core/txlinearity/LiveSnapshot.h": {
+  "tag": "universal",
+  "note": "One picture of the live transmit measurement as plain data; no radio type",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/txlinearity/ReferenceLimits.h": {
+  "tag": "universal",
+  "note": "The published two-tone limits a result is compared with, as plain data; no radio type",
+  "split": "",
+  "confidence": "high"
+ },
+ "core/txlinearity/TxLinearityTypes.h": {
+  "tag": "universal",
+  "note": "Two-tone result types as plain data; no radio type",
+  "split": "",
+  "confidence": "high"
+ },
  "core/control/AppControlHost.h": {
   "tag": "universal",
   "note": "The desktop app serving aetherd's local v1 control endpoint (--control-socket) for its own radio: the receive targets aetherd binds, over a connection target that only observes the app's connection, with no radio.connect/disconnect, no transmit verbs and no catalogue. Family-neutral; included only by src/main.cpp.",
@@ -2188,6 +2410,12 @@
   "note": "One radio's TxProcessing feature document (RFC #7524): the voice stages wanted from a host modulator, all off by default, own-row-only load. The document shape is family-neutral; its ranges are WDSP TXA's, which only the HL2 runs today.",
   "split": "Core (universal): the per-radio document, its schema version and the own-row-only load/save. HL2 extension: the WDSP TXA ranges and the 48 kHz DSP rate that bound the EQ and CFC frequencies.",
   "confidence": "medium"
+ },
+ "core/TxVoiceModeGate.h": {
+  "tag": "universal",
+  "note": "Whether a mode and a source may pass the voice stages, from the backend's declared modes. Pure rule, no family knowledge; MainWindow asks it for the AetherTX AetherVoice stage.",
+  "split": "",
+  "confidence": "high"
  },
  "core/MicInputLevel.h": {
   "tag": "universal",

@@ -89,7 +89,7 @@ The settings are listed under [Recording settings](#recording-settings).
 
 On a FlexRadio the microphone source is chosen in the P/CW applet. The sources are listed under [Mic sources](#mic-sources).
 
-AetherTX (the client-side transmit processing chain) works only on audio from the computer, so it needs **PC** selected. If another source is selected, the Aetherial Audio applet says so and shows how to fix it. See [Aetherial Audio](./aetherial-audio.md).
+AetherTX (the client-side transmit processing chain) works only on audio from the computer, so it needs **PC** selected. If another source is selected, AetherTX says so instead of opening, and shows how to fix it. See [Aetherial Audio](./aetherial-audio.md).
 
 ## Reference
 
@@ -129,6 +129,10 @@ Over SmartLink the radio's audio can be Opus-compressed to save bandwidth.
 **Prevent system sleep while connected** (on by default) stops the computer idling into sleep while a radio is connected, so long sessions keep their network and audio streams alive. It never stops the screen blanking or locking, and closing the lid still sleeps the computer. If you turned it off before, it stays off.
 
 On Linux, GNOME and KDE block only automatic sleep, so choosing **Sleep** from the menu still works. Other desktops, such as Hyprland or Sway, use systemd-logind instead: there, choosing **Sleep** while connected asks for an administrator password, or untick this setting first.
+
+### Automatic network modulation input (LAN/WLAN)
+
+**Automatically select network modulation input (LAN/WLAN)** (on by default, stored per radio) applies when connected to a supported [Networked Icom](./networked-icom.md#pc-audio-and-data-modes) radio and is dimmed on radios that do not use it. While the radio is idle, AetherSDR reads the current modulation sources, selects **WLAN** or **LAN** for **DATA OFF MOD** (when **PC Audio** is on) and **DATA MOD** (or the active **DATA1–3 MOD** variant on dual-receiver models), and restores the original values on orderly disconnect. Uncheck it for a radio that uses a physical **MIC**, **USB** or **ACC** input during network sessions.
 
 ### Recording settings
 
@@ -178,7 +182,7 @@ The computer's microphone peaked below -24 dBFS in the first three seconds of a 
 2. If the notice says the level is at its maximum, check the microphone itself or speak closer to it.
 3. If you were not speaking in those three seconds, ignore the notice. When the microphone was silent, it offers no raise.
 
-### The Aetherial Audio applet says the mic source is not PC
+### AetherTX says the mic source is not PC
 
 AetherTX processes only audio from the computer, and the radio's mic source is set to MIC, BAL, LINE or ACC.
 

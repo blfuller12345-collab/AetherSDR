@@ -1,4 +1,5 @@
 #include "ClientLevelMeter.h"
+#include "TileGlass.h"
 
 #include "MeterSmoother.h"
 #include "core/ThemeManager.h"
@@ -51,14 +52,34 @@ void ClientLevelMeter::setHeaderText(const QString& text)
 
 void ClientLevelMeter::setPeakDb(float peakDb)
 {
+    smoothPeak(peakDb);
+    update();
+}
+
+void ClientLevelMeter::smoothPeak(float peakDb)
+{
     const float alpha = (peakDb > m_smoothedPeak) ? kPeakAttack : kPeakRelease;
     m_smoothedPeak += alpha * (peakDb - m_smoothedPeak);
-    update();
 }
 
 void ClientLevelMeter::setPeakLinear(float peakLinear)
 {
     setPeakDb(linearToDb(std::max(peakLinear, 1e-6f)));
+}
+
+// Re-formatted at the project-canonical 10 Hz cadence so digits stay readable
+// while the bar animates every paint.
+QString ClientLevelMeter::readout()
+{
+    if (!m_readoutClock.isValid()
+        || m_readoutClock.elapsed() >= kMeterReadoutUpdateMs
+        || m_cachedReadout.isEmpty()) {
+        m_cachedReadout = (m_smoothedPeak <= kMeterMinDb + 0.5f)
+            ? QStringLiteral("-inf")
+            : QString::asprintf("%+.1f dB", m_smoothedPeak);
+        m_readoutClock.restart();
+    }
+    return m_cachedReadout;
 }
 
 void ClientLevelMeter::paintEvent(QPaintEvent*)
@@ -82,13 +103,16 @@ void ClientLevelMeter::paintEvent(QPaintEvent*)
         f.setPixelSize(10);
         f.setBold(true);
         p.setFont(f);
-        p.setPen(QColor("#8aa8c0"));
+        p.setPen(tileglass::color(this, "inkSoft", QColor("#8aa8c0")));
         p.drawText(QRect(0, 0, width(), topLabelH),
                    Qt::AlignCenter, m_headerText);
     }
 
     // Bar background.
-    p.fillRect(barR, QColor("#06111c"));
+    const bool glass = tileglass::drawWell(p, this, barR, 3.0);
+    if (!glass) {
+        p.fillRect(barR, QColor("#06111c"));
+    }
 
     // Level fill — bottom→top gradient from color.meter.bar.fillGradient,
     // height proportional to the smoothed peak in dB.  The token is a
@@ -113,9 +137,11 @@ void ClientLevelMeter::paintEvent(QPaintEvent*)
     }
 
     // Bar outline.
-    p.setPen(QPen(QColor("#243a4e"), 1));
-    p.setBrush(Qt::NoBrush);
-    p.drawRect(barR.adjusted(0, 0, -1, -1));
+    if (!glass) {
+        p.setPen(QPen(QColor("#243a4e"), 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(barR.adjusted(0, 0, -1, -1));
+    }
 
     // dB scale + tick marks on the left.
     QFont tf = p.font();
@@ -137,7 +163,7 @@ void ClientLevelMeter::paintEvent(QPaintEvent*)
         const float norm = (t.db - kMeterMinDb) / (kMeterMaxDb - kMeterMinDb);
         const int y = stripTop + static_cast<int>((1.0f - norm) * stripH);
 
-        p.setPen(QColor("#7f93a5"));
+        p.setPen(tileglass::color(this, "muted", QColor("#7f93a5")));
         const QString s = QString::fromLatin1(t.label);
         const int tw = fm.horizontalAdvance(s);
         const int ty = std::clamp(y + fm.ascent() / 2 - 1,
@@ -145,28 +171,18 @@ void ClientLevelMeter::paintEvent(QPaintEvent*)
                                   stripTop + stripH - 1);
         p.drawText(textRight - tw, ty, s);
 
-        p.setPen(QColor("#405060"));
+        p.setPen(tileglass::color(this, "lineHi", QColor("#405060")));
         p.drawLine(textRight, y, barLeft - 1, y);
     }
 
-    // Numeric readout below the strip.  Re-formatted at the project-
-    // canonical 10 Hz cadence so digits stay readable while the bar
-    // animates every paint.
-    if (!m_readoutClock.isValid()
-        || m_readoutClock.elapsed() >= kMeterReadoutUpdateMs
-        || m_cachedReadout.isEmpty()) {
-        m_cachedReadout = (m_smoothedPeak <= kMeterMinDb + 0.5f)
-            ? QStringLiteral("-inf")
-            : QString::asprintf("%+.1f dB", m_smoothedPeak);
-        m_readoutClock.restart();
-    }
+    // Numeric readout below the strip.
     QFont vf = p.font();
     vf.setPixelSize(10);
     vf.setBold(true);
     p.setFont(vf);
-    p.setPen(QColor("#d7e7f2"));
+    p.setPen(tileglass::color(this, "ink", QColor("#d7e7f2")));
     p.drawText(QRect(0, height() - botLabelH, width(), botLabelH),
-               Qt::AlignCenter, m_cachedReadout);
+               Qt::AlignCenter, readout());
 }
 
 } // namespace AetherSDR

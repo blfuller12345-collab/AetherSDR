@@ -2,6 +2,7 @@
 #include "containers/ContainerManager.h"
 #include "containers/ContainerTitleBar.h"
 #include "containers/ContainerWidget.h"
+#include "GlassGround.h"
 #include "GuardedSlider.h"
 #include "ComboStyle.h"
 #include "RxApplet.h"
@@ -17,6 +18,7 @@
 #include "AcomApplet.h"
 #include "SpeApplet.h"
 #include "VkampApplet.h"
+#include "PassiveAmpApplet.h"
 #include "Kpa500Applet.h"
 #include "Kat500Applet.h"
 #include "Kxpa100Applet.h"
@@ -31,6 +33,7 @@
 #include "AetherClockApplet.h"
 #include "WfmApplet.h"
 #include "PureSignalApplet.h"
+#include "TxLinearityPanel.h"
 #include "TxProcApplet.h"
 #include "MiniPanApplet.h"
 #include "MiniPanSettingsDialog.h"
@@ -41,6 +44,8 @@
 #include "ClientTubeApplet.h"
 #include "ClientPuduApplet.h"
 #include "ClientReverbApplet.h"
+#include "ClientCfcApplet.h"
+#include "ClientMultibandApplet.h"
 #include "ClientRxDspApplet.h"
 #include "ClientChainApplet.h"
 #include "CatControlApplet.h"
@@ -173,10 +178,18 @@ constexpr int kStackBottomMargin = 8;
 } // namespace
 
 const QStringList AppletPanel::kDefaultOrder = {
-    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "MEM", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK", "SAT"
+    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "LIN", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "MEM", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK", "SAT"
 };
 
 // ── Drop-aware scroll area ──────────────────────────────────────────────────
+
+// On a theme whose applets are glass, an applet is a pane of it. Its scope is set
+// here because a popped-out applet leaves the rail.
+static void glaze(ContainerWidget* applet)
+{
+    theme::setContainer(applet->bodyWidget(), QStringLiteral("applet"));
+    new GlassGround(applet->bodyWidget(), applet->bodyWidget(), nullptr);
+}
 
 class AppletDropArea : public QScrollArea {
 public:
@@ -310,6 +323,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     ThemeManager::instance().applyStyleSheet(
         this,
         QStringLiteral("QWidget#appletPanel { background: {{color.background.app}}; }"));
+    new GlassGround(this, nullptr, nullptr);
 
     setFixedWidth(kRailWidth);
 
@@ -323,20 +337,20 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     // the favourites into m_favRow (see registerBarButton()). Colours resolve
     // through ThemeManager so the bar re-themes live.
     const QString kBarContainerStyle =
-        QStringLiteral("QWidget#barContainer { background: {{color.background.0}}; }");
+        QStringLiteral("QWidget#barContainer { background: {{color.tile.clear|color.background.0}}; }");
     const QString kBarBtnStyle =
         QStringLiteral(
-            "QPushButton { background: {{color.background.1}}; "
-            "border: 1px solid {{color.background.2}}; border-radius: 3px; "
+            "QPushButton { background: {{color.tile.key|color.background.1}}; "
+            "border: 1px solid {{color.tile.keyEdge|color.background.2}}; border-radius: {{sizing.key.radius|3}}px; "
             "padding: 2px 3px; font-size: 11px; font-weight: bold; "
-            "color: {{color.text.primary}}; }"
-            "QPushButton:hover { background: {{color.background.2}}; }"
+            "color: {{color.tile.keyInk|color.text.primary}}; }"
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
             // Active/checked state mirrors the kBlueActive style used by
             // the RxApplet filter-preset buttons (1.8K/2.1K/…): dim cyan
             // fill, light text, slightly brighter outline.
-            "QPushButton:checked { background: {{color.accent.dim}}; "
-            "color: {{color.text.primary}}; "
-            "border: 1px solid {{color.accent.bright}}; }"
+            "QPushButton:checked { background: {{color.tile.on|color.accent.dim}}; "
+            "color: {{color.tile.onInk|color.text.primary}}; "
+            "border: 1px solid {{color.tile.accent|color.accent.bright}}; }"
             "QPushButton:disabled { color: {{color.text.disabled}}; "
             "border-color: {{color.background.1}}; }"
             "QPushButton#kpa500BarButton { font-size: 10px; }");
@@ -358,6 +372,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_drawerLayout->setSpacing(2);
     m_drawer->hide();
     root->addWidget(m_drawer);
+    // A new sheet on a widget not polished yet never reaches buttons that are,
+    // as when the saved theme loads between here and the first show.
+    m_favRow->ensurePolished();
+    m_drawer->ensurePolished();
 
     // Drawer toggle button — always occupies the last slot of the
     // favorites row.  Right-click also opens the favorites picker
@@ -424,6 +442,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     // container's own titlebar provides drag/float/close; the VU
     // tray button toggles its visibility.
     m_sMeterContainer = m_containerMgr->createContainer("VU", "S-Meter");
+    glaze(m_sMeterContainer);
     m_sMeterContainer->setContent(sMeterContent);
     connect(m_sMeterContainer->titleBar()->addSettingsButton(tr("Open S-Meter settings")),
             &QPushButton::clicked, this, &AppletPanel::openSMeterSettings);
@@ -444,6 +463,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
 
     // ── Scrollable applet stack (drop-aware) ────────────────────────────────
     m_scrollArea = new AppletDropArea(this);
+    m_scrollArea->setObjectName(QStringLiteral("appletRail"));
     m_scrollArea->setAccessibleName(tr("Applet panel"));
     m_scrollArea->setFrameShape(QFrame::NoFrame);
     m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -451,10 +471,14 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     // Handle dims to #2a3a4a at rest, brightens to #4a6880 on hover/drag.
     // 500 ms delay before dimming back so quick drags don't flicker.
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_scrollArea,
-        QStringLiteral("QScrollBar:vertical { background: {{color.background.0}}; width: %1px; }"
+        QStringLiteral("QScrollBar:vertical { background: {{color.tile.clear|color.background.0}}; width: %1px; }"
                        "QScrollBar::handle:vertical { background: {{color.background.1}}; border-radius: 4px; min-height: 20px; }"
-                       "QScrollBar::handle:vertical[active=\"true\"] { background: #4a6880; }"
-                       "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }")
+                       "QScrollBar::handle:vertical[active=\"true\"] { background: {{color.tile.accent|#4a6880}}; }"
+                       "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+                       // On glass the rail's own ground shows below the last applet and behind the scroll bar.
+                       "QScrollArea#appletRail, QScrollArea#appletRail > QWidget#qt_scrollarea_viewport,"
+                       " QScrollArea#appletRail > QWidget#qt_scrollarea_vcontainer, QWidget#appletStack {"
+                       " background: {{color.tile.clear|color.background.0}}; }")
             .arg(kRailScrollBarW));
 
     if (auto* sb = m_scrollArea->verticalScrollBar()) {
@@ -480,6 +504,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
             { return QSize(0, QWidget::minimumSizeHint().height()); }
     };
     auto* container = new FlexContainer;
+    container->setObjectName(QStringLiteral("appletStack"));
     m_stack = new QVBoxLayout(container);
     m_stack->setContentsMargins(0, 0, 0, kStackBottomMargin);
     m_stack->setSpacing(0);
@@ -570,6 +595,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         if (!c) {
             c = m_containerMgr->createContainer(id, label);
             c->setContent(contentOrContainer);
+            glaze(c);
         }
 
         QPushButton* btn = nullptr;
@@ -780,6 +806,20 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     connect(m_txProcApplet, &TxProcApplet::availabilityChanged,
             this, &AppletPanel::setTxProcAvailable);
 
+    // The TX Linearity window's picture and power meter. Off until opened: showing it
+    // is what starts the measurement.
+    m_txLinearityApplet = new TxLinearityPanel(TxLinearityPanel::Layout::Applet);
+    {
+        auto entry = makeEntry("LIN", "TX Linearity", m_txLinearityApplet, false,
+                               m_drawer, m_drawerLayout);
+        m_txLinearitySettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                                       ->addSettingsButton(tr("Open the TX Linearity window"));
+        m_txLinearitySettingsBtn->setToolTip(
+            tr("Antennas, power source, runs, report and two-tone test"));
+        m_txLinearitySettingsBtn->setAccessibleDescription(m_txLinearitySettingsBtn->toolTip());
+        m_appletOrder.append(entry);
+    }
+
     // Tuner / Amp entries use makeEntry like everything else;
     // MainWindow toggles tray-button visibility via setTunerVisible /
     // setAmpVisible once the hardware reports its presence.  Until
@@ -847,7 +887,6 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     }
 
     // Demo mode noise control — shown only while the demo radio is connected
-    // (MainWindow calls setAppletVisible("DEMO", isSyntheticDemo)). RFC #4288.
     m_demoApplet = new DemoApplet;
     {
         auto entry = makeEntry("DEMO", "Demo Noise", m_demoApplet, false,
@@ -904,6 +943,18 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
                                m_drawer, m_drawerLayout);
         m_vkampBtn = entry.btn;
         markHardwareConditional("VKAMP");
+        m_appletOrder.append(entry);
+    }
+
+    // An amplifier with no data link: shown while it is listed under
+    // Peripherals. Its output is an estimate.
+    m_passiveAmpApplet = new PassiveAmpApplet;
+    {
+        auto entry = makeEntry("PAMP", "Passive Amplifier", m_passiveAmpApplet, false,
+                               m_drawer, m_drawerLayout);
+        entry.btn->setObjectName(QStringLiteral("passiveAmpBarButton"));
+        entry.btn->setAccessibleName(tr("Passive amplifier, no data link"));
+        markHardwareConditional("PAMP");
         m_appletOrder.append(entry);
     }
 
@@ -1001,6 +1052,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     {
         auto entry = makeEntry("LP100", "LP-100A Meter", m_lpMeterApplet, false,
                                m_drawer, m_drawerLayout);
+        m_lpMeterSettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                                   ->addSettingsButton(tr("Open LP-100A settings"));
+        m_lpMeterSettingsBtn->setToolTip(tr("Power reading, SWR alarm, meter screen and full scale"));
+        m_lpMeterSettingsBtn->setAccessibleDescription(m_lpMeterSettingsBtn->toolTip());
         markHardwareConditional("LP100");
         m_appletOrder.append(entry);
     }
@@ -1068,6 +1123,8 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_clientPuduApplet   = new ClientPuduApplet(ClientPuduApplet::Side::Tx);
     m_clientPuduRxApplet = new ClientPuduApplet(ClientPuduApplet::Side::Rx);
     m_clientReverbApplet = new ClientReverbApplet;
+    m_clientCfcApplet    = new ClientCfcApplet;
+    m_clientMultibandApplet = new ClientMultibandApplet;
     m_clientRxDspApplet  = new ClientRxDspApplet;
     m_clientChainApplet = new ClientChainApplet;
 
@@ -1076,7 +1133,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     // Cap the column width so popped-out floating windows don't grow
     // wider than the chain visualisation needs.  Docked columns are
     // already narrower so this is a no-op there.
-    if (txDsp) txDsp->setMaximumWidth(280);
+    if (txDsp) {
+        txDsp->setMaximumWidth(280);
+        glaze(txDsp);
+    }
 
     auto makeChildContainer = [this](const QString& id,
                                      const QString& title,
@@ -1084,7 +1144,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
                                      int index) {
         auto* child = m_containerMgr->createContainer(
             id, title, /*contentType=*/{}, /*parentId=*/"tx_dsp", index);
-        if (child) child->setContent(applet);
+        if (child) {
+            child->setContent(applet);
+            glaze(child);
+        }
         return child;
     };
     // CHAIN lives directly inside the TX DSP container body — no
@@ -1103,6 +1166,8 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     makeChildContainer("pudu",    QStringLiteral("Aetherial TX Voice Processor"), m_clientPuduApplet,   -1);
     makeChildContainer("pudu-rx", QString::fromUtf8("Aetherial RX Poodoo\xe2\x84\xa2"), m_clientPuduRxApplet, -1);
     makeChildContainer("reverb",  "Aetherial FreeVerb",       m_clientReverbApplet, -1);
+    makeChildContainer("cfc",     "Aetherial CFC",            m_clientCfcApplet,    -1);
+    makeChildContainer("multiband", "Aetherial Multiband",    m_clientMultibandApplet, -1);
     makeChildContainer("dsp-rx",  "Aetherial Noise Reduction", m_clientRxDspApplet, -1);
 
     // One-shot settings migration (#1713 Phase 4b): carry over the
@@ -1378,10 +1443,18 @@ void AppletPanel::meterSourceChanged()
     }
 }
 
-void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive)
+void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive, int fittedRedStartWatts)
 {
-    m_sMeter->setPowerScale(maxWatts, amplifierActive);
+    m_sMeter->setPowerScale(maxWatts, amplifierActive, fittedRedStartWatts);
     m_crossNeedleApplet->setPowerScale(maxWatts, amplifierActive);
+}
+
+void AppletPanel::setMeterTxPowerQualifier(TxPowerQualifier qualifier)
+{
+    m_sMeter->setTxPowerQualifier(qualifier);
+    if (CrossNeedleMeterWidget* meter = crossNeedleMeterWidget()) {
+        meter->setTxPowerQualifier(qualifier);
+    }
 }
 
 void AppletPanel::persistVuMeterSettings() const
@@ -1452,6 +1525,7 @@ QList<AppletPanel::AppletCatalogEntry> AppletPanel::appletCatalog() const
         {QStringLiteral("KAT500"), QStringLiteral("Transmit")},
         {QStringLiteral("KXPA100"), QStringLiteral("Transmit")},
         {QStringLiteral("VKAMP"), QStringLiteral("Amplifiers")},
+        {QStringLiteral("PAMP"),  QStringLiteral("Amplifiers")},
         {QStringLiteral("KPA1500"), QStringLiteral("Amplifiers")},
         {QStringLiteral("RFKIT"), QStringLiteral("Amplifiers")},
         {QStringLiteral("EQ"),    QStringLiteral("Audio & DSP")},
@@ -1599,6 +1673,8 @@ void AppletPanel::setPooDooActiveSide(PooDooSide side)
         QStringLiteral("tube"),
         QStringLiteral("pudu"),
         QStringLiteral("reverb"),
+        QStringLiteral("cfc"),
+        QStringLiteral("multiband"),
     };
     static const QStringList kRxOnly{
         QStringLiteral("ceq-rx"),
@@ -1906,6 +1982,12 @@ void AppletPanel::setVkampVisible(bool visible)
     applyBarLayout();
 }
 
+void AppletPanel::setPassiveAmpVisible(bool visible)
+{
+    updateHardwareAvailability("PAMP", "Applet_PAMP", visible);
+    applyBarLayout();
+}
+
 void AppletPanel::setKat500Visible(bool visible)
 {
     updateHardwareAvailability("KAT500", "Applet_KAT500", visible);
@@ -2076,6 +2158,8 @@ void AppletPanel::setTxDspChainOrder(
             case AudioEngine::TxChainStage::Tube:   return "tube";
             case AudioEngine::TxChainStage::Enh:    return "pudu";
             case AudioEngine::TxChainStage::Reverb: return "reverb";
+            case AudioEngine::TxChainStage::Cfc:    return "cfc";
+            case AudioEngine::TxChainStage::Multiband: return "multiband";
             case AudioEngine::TxChainStage::None:   return {};
         }
         return {};

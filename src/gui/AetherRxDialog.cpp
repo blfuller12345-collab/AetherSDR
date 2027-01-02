@@ -8,6 +8,8 @@
 #include "StagePage.h"
 #include "StageTabBar.h"
 #include "RxStageReorder.h"
+#include "StripAgcPanel.h"
+#include "StripDiversityPanel.h"
 #include "StripCompPanel.h"
 #include "StripEqPanel.h"
 #include "StripGatePanel.h"
@@ -53,7 +55,7 @@ namespace {
 // The size this window opens at, every time — see setLaunchSize().
 constexpr QSize kLaunchSize(720, 480);
 
-// Stage <-> RxChainStage. Only five of the seven tabs are chain stages; the
+// Stage <-> RxChainStage. Only five of the eight tabs are chain stages; the
 // rest have no place in the order and are pinned at the ends.
 bool isChainStage(AetherRxDialog::Stage s)
 {
@@ -92,6 +94,9 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
     : CanonWindow(QStringLiteral("AetherRX"), parent, Kind::Workspace)
     , m_audio(audio)
 {
+    if (m_audio) {
+        m_audio->watchRxPictures();
+    }
     theme::setContainer(this, QStringLiteral("canon/aetherRx"));
     // A workspace tool on the style guide's CanonWindow, like Network
     // Diagnostics: it keeps its position under the key it used as a
@@ -168,16 +173,22 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
     connect(m_tabs, &StageTabBar::footerButtonClicked,
             this, &AetherRxDialog::showSettings);
 
+    // -- Diversity and AGC: ahead of everything here. Their rows lead the
+    // column, their pages are appended to the stack below. No checkboxes: the
+    // pages have their own switches.
+    m_tabs->addStage(Diversity, QStringLiteral("Diversity"), /*wantsCheckbox=*/false);
+    m_tabs->addStage(Agc, QStringLiteral("AGC"), /*wantsCheckbox=*/false);
+
     // -- AetherNR: the noise-reduction body, method strip and all --------
     m_widget = new AetherDspWidget(audio, this);
     m_widget->setDialogMode(true);
     addStage(Nr, QStringLiteral("AetherNR"), m_widget);
 
     // -- The RX chain, in the order the signal meets it ------------------
-    m_gate = new StripGatePanel(audio, this);
+    m_gate = new StripGatePanel(audio, this, StageLook::Light);
     addStage(Gate, QStringLiteral("Gate"), buildStagePage(m_gate));
 
-    m_eq = new StripEqPanel(audio, this);
+    m_eq = new StripEqPanel(audio, this, StageLook::Light);
     // Straight through: the panel asks, MainWindow decides what a width means
     // for the mode the slice is in.
     connect(m_eq, &StripEqPanel::rxFilterWidthRequested,
@@ -186,13 +197,13 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
             this, &AetherRxDialog::cutoffsDragRequested);
     addStage(Eq, QStringLiteral("EQ"), buildStagePage(m_eq));
 
-    m_comp = new StripCompPanel(audio, this);
+    m_comp = new StripCompPanel(audio, this, StageLook::Light);
     addStage(Comp, QStringLiteral("Compressor"), buildStagePage(m_comp));
 
-    m_tube = new StripTubePanel(audio, this);
+    m_tube = new StripTubePanel(audio, this, StageLook::Light);
     addStage(Tube, QStringLiteral("Tube"), buildStagePage(m_tube));
 
-    m_voice = new StripPuduPanel(audio, this);
+    m_voice = new StripPuduPanel(audio, this, StageLook::Light);
     addStage(Voice, QStringLiteral("Exciter"), buildStagePage(m_voice));
 
     // Output and waveform share the last tab: the meter is what you read and
@@ -203,12 +214,21 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
         auto* col = new QVBoxLayout(page);
         col->setContentsMargins(0, 0, 0, 0);
         col->setSpacing(8);
-        m_output = new StripRxOutputPanel(audio, this);
-        m_waveform = new StripWaveformPanel(audio, this);
+        m_output = new StripRxOutputPanel(audio, this, StageLook::Light);
+        m_waveform = new StripWaveformPanel(audio, this, StageLook::Light);
         col->addWidget(m_output, 0, Qt::AlignTop);
         col->addWidget(m_waveform, 1);
         addStage(Output, QStringLiteral("Final Output"), page);
     }
+
+    m_agc = new StripAgcPanel(audio, this);
+    const int agcIndex = m_stack->addWidget(buildStagePage(m_agc));
+    Q_ASSERT(agcIndex == Agc);
+    Q_UNUSED(agcIndex);
+    m_diversity = new StripDiversityPanel(this);
+    const int diversityIndex = m_stack->addWidget(buildStagePage(m_diversity));
+    Q_ASSERT(diversityIndex == Diversity);
+    Q_UNUSED(diversityIndex);
 
     // REC / PLAY on one row above BYPASS, as in AetherTX -- but recording
     // the receive audio itself, through the same path as the VFO flag's
@@ -278,6 +298,13 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
         // statement of that anywhere in this dialog; Qt discards per-action
         // tooltips unless the menu opts in (#5546).
         menu.setToolTipsVisible(true);
+        theme::setContainer(&menu, QStringLiteral("canon/aetherRx"));
+        ThemeManager::instance().applyStyleSheet(&menu, QStringLiteral(
+            "QMenu { background: {{color.canon.control}}; color: {{color.canon.ink}};"
+            " border: 1px solid {{color.canon.cyan}}; border-radius: 6px; padding: 4px; }"
+            "QMenu::item { padding: 5px 18px; border-radius: 4px; }"
+            "QMenu::item:selected { background: {{color.canon.nested}}; color: {{color.canon.cyan}}; }"
+            "QMenu::item:disabled { color: {{color.canon.muted}}; }"));
         menu.addAction(m_txPlaybackAction);
         menu.exec(m_playBtn->mapToGlobal(pos));
     });
@@ -330,7 +357,8 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
                            static_cast<QWidget*>(m_voice)}) {
         tidyEmbeddedPanel(panel);
     }
-    // The Out page stacks two, and their plates are what say which is which.
+    // The last page stacks two: the output keeps its plate, the waveform below
+    // needs none.
     tidyEmbeddedPanel(m_output, /*keepTitle=*/true);
     tidyEmbeddedPanel(m_waveform, /*keepTitle=*/true);
 
@@ -408,6 +436,13 @@ void AetherRxDialog::addStage(Stage stage, const QString& label, QWidget* page)
     const int index = m_stack->addWidget(page);
     Q_ASSERT(index == stage);   // ids double as stack indices
     Q_UNUSED(index);
+}
+
+AetherRxDialog::~AetherRxDialog()
+{
+    if (m_audio) {
+        m_audio->unwatchRxPictures();
+    }
 }
 
 void AetherRxDialog::showEvent(QShowEvent* event)
@@ -542,16 +577,23 @@ void AetherRxDialog::setStageEnabled(Stage stage, bool on)
 
 void AetherRxDialog::showSettings()
 {
+    if (findChild<AetherRxSettingsDialog*>()) {
+        return;
+    }
     // Modeless would let the operator load a profile while a stage page is
     // mid-drag; modal keeps the chain still while it is being rewritten.
-    AetherRxSettingsDialog dlg(m_audio, this);
-    connect(&dlg, &AetherRxSettingsDialog::profileApplied, this, [this]() {
+    // On the heap and not exec()'d: closing AetherRX deletes this window, and
+    // its children with it, while the settings are still open.
+    auto* dlg = new AetherRxSettingsDialog(m_audio, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setModal(true);
+    connect(dlg, &AetherRxSettingsDialog::profileApplied, this, [this]() {
         // A profile can reorder the chain and flip every enable, so the whole
         // window re-reads the engine rather than waiting for the poll.
         syncFromEngine();
         m_tabs->refreshFromHost();
     });
-    dlg.exec();
+    dlg->show();
 }
 
 void AetherRxDialog::setRecordOn(bool on)
@@ -596,9 +638,21 @@ void AetherRxDialog::setTxPlaybackActive(bool on)
     setPlayEnabled(m_playEnabled);
 }
 
+void AetherRxDialog::setFilterEdges(int lowHz, int highHz)
+{
+    if (m_eq) m_eq->setRxFilterCutoffs(lowHz, highHz);
+    if (m_widget) m_widget->setFilterEdges(lowHz, highHz);
+}
+
 void AetherRxDialog::syncFromEngine()
 {
     if (m_widget) m_widget->syncFromEngine();
+}
+
+void AetherRxDialog::setDiversityShown(bool shown)
+{
+    m_tabs->setStageShown(Diversity, shown);
+    if (!shown && m_tabs->currentStage() == Diversity) { selectTab(QStringLiteral("AGC")); }
 }
 
 void AetherRxDialog::selectTab(const QString& name)
@@ -609,7 +663,8 @@ void AetherRxDialog::selectTab(const QString& name)
     static const struct { Stage stage; const char* label; } kStages[] = {
         {Nr, "AetherNR"},   {Gate, "Gate"},        {Eq, "EQ"},
         {Comp, "Compressor"}, {Tube, "Tube"},      {Voice, "Exciter"},
-        {Output, "Final Output"},
+        {Output, "Final Output"}, {Agc, "AGC"},
+        {Diversity, "Diversity"},
         {Gate, "AGC-G"},    {Comp, "AGC-C"},      {Voice, "AetherVoice"},
         {Output, "Out"},
     };
@@ -617,6 +672,7 @@ void AetherRxDialog::selectTab(const QString& name)
         if (name.compare(QLatin1String(entry.label), Qt::CaseInsensitive) != 0) {
             continue;
         }
+        if (!m_tabs->isStageShown(entry.stage)) { return; }
         m_tabs->setCurrentStage(entry.stage);
         if (m_stack) m_stack->setCurrentIndex(entry.stage);
         return;

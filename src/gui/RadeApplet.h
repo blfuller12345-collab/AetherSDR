@@ -21,6 +21,7 @@ public slots:
     void setRadeSynced(bool synced);
     void setRadeSnr(float snrDb);
     void setRadeFreqOffset(float hz);
+    void setRadeTuneHint(int direction);
     void setRadeCallsign(const QString& callsign);
     // Who decodes this station, from FreeDV Reporter. Empty hides the line.
     void setHeardBy(const QString& stations);
@@ -40,6 +41,7 @@ signals:
 
 private:
     QLabel*  m_statusLabel{nullptr};
+    QLabel*  m_tuneHintLabel{nullptr};
     QLabel*  m_snrLabel{nullptr};
     QLabel*  m_callsignLabel{nullptr};
     QString  m_textCaption;            // empty = show the value bare
@@ -51,6 +53,7 @@ private:
 
     QString  m_modeLabel;
     bool     m_active{false};
+    int      m_tuneHint{0};
 };
 
 } // namespace AetherSDR

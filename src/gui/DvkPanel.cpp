@@ -20,7 +20,9 @@
 #include <QHash>
 #include <QPointer>
 #include <QStyle>
+#include "CanonScrollBarStyle.h"
 #include "RoundedMenu.h"
+#include "TileGlass.h"
 #include "core/ThemeManager.h"
 #include "core/TxKeyingMarker.h"
 
@@ -97,6 +99,24 @@ constexpr const char* kPanelStyle =
     "QPushButton[dvkRole=\"transport\"]:disabled { background: transparent; color: {{color.canon.muted}};"
     " border-color: {{color.canon.line}}; }";
 
+// Put after it on a theme with glass tiles.
+constexpr const char* kGlassStyle =
+    "#dvkPanel { background: {{color.tile.clear}}; }"
+    "QFrame[dvkRole=\"slot\"] { background: {{color.tile.well}}; }"
+    "QFrame[dvkRole=\"slot\"][selected=\"true\"] { background: {{color.tile.on}}; border-color: {{color.tile.onEdge}}; }"
+    "QPushButton[dvkRole=\"fkey\"]:enabled, QPushButton[dvkRole=\"transport\"]:enabled {"
+    " background: {{color.tile.key}}; color: {{color.tile.keyInk}}; border-color: {{color.tile.keyEdge}}; }"
+    "QPushButton[dvkRole=\"fkey\"]:enabled:hover, QPushButton[dvkRole=\"transport\"]:enabled:hover {"
+    " background: {{color.tile.keyHover}}; }"
+    "QPushButton[dvkRole=\"fkey\"][empty=\"true\"]:enabled { color: {{color.tile.muted}}; }"
+    "QPushButton[dvkRole=\"fkey\"]:enabled:focus, QPushButton[dvkRole=\"transport\"]:enabled:focus {"
+    " border-color: {{color.canon.aqua}}; }"
+    "QPushButton[dvkRole=\"fkey\"][live=\"live\"]:enabled, QPushButton[dvkRole=\"transport\"]:enabled:checked {"
+    " background: {{color.tile.on}}; color: {{color.tile.onInk}}; border-color: {{color.tile.onEdge}}; }"
+    // On the air stays MOX amber.
+    "QPushButton[dvkRole=\"fkey\"][live=\"air\"]:enabled, QPushButton#dvkPlay:enabled:checked {"
+    " background: {{color.background.tx}}; color: {{color.tx.mox.text}}; border-color: {{color.tx.mox.border}}; }";
+
 // Property changes do not restyle a widget until it is re-polished.
 void setStyleProperty(QWidget* widget, const char* name, const QVariant& value)
 {
@@ -113,7 +133,7 @@ void setStyleProperty(QWidget* widget, const char* name, const QVariant& value)
 DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
     : QWidget(parent), m_model(keyer)
 {
-    theme::setContainer(this, QStringLiteral("panel/dvk"));
+    theme::setContainer(this, QStringLiteral("applet/dvk"));
     setObjectName(QStringLiteral("dvkPanel"));
     setAttribute(Qt::WA_StyledBackground);
     setAccessibleName(QStringLiteral("Digital Voice Keyer"));
@@ -337,7 +357,12 @@ DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
 
     outerVbox->addLayout(btnRow);
 
-    AetherSDR::ThemeManager::instance().applyStyleSheet(this, styleTemplate());
+    const auto applySheet = [this] {
+        ThemeManager::instance().applyStyleSheet(this, tileglass::active(this)
+            ? styleTemplate() + QLatin1String(kGlassStyle) + canonScrollBarRules() : styleTemplate());
+    };
+    applySheet();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, applySheet);
 
     // Wire buttons
     // A button that cannot start re-syncs to the current status, so it never
@@ -346,7 +371,7 @@ DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
         if (m_selectedSlot < 1) return;
         if (!checked) {
             m_model->recStop(activeOrSelected());
-        } else if (m_model->canStartOperation()) {
+        } else if (canStart()) {
             m_model->recStart(m_selectedSlot);
         } else {
             onStatusChanged(static_cast<int>(m_model->status()), m_model->activeId());
@@ -359,7 +384,7 @@ DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
         if (m_selectedSlot < 1) return;
         if (!checked) {
             m_model->playbackStop(activeOrSelected());
-        } else if (m_model->canStartOperation() && durationForSlot(m_selectedSlot) > 0) {
+        } else if (canStart() && durationForSlot(m_selectedSlot) > 0) {
             m_model->playbackStart(m_selectedSlot);
         } else {
             onStatusChanged(static_cast<int>(m_model->status()), m_model->activeId());
@@ -370,7 +395,7 @@ DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
         if (m_selectedSlot < 1) return;
         if (!checked) {
             m_model->previewStop(activeOrSelected());
-        } else if (m_model->canStartOperation() && durationForSlot(m_selectedSlot) > 0) {
+        } else if (canStart() && durationForSlot(m_selectedSlot) > 0) {
             m_model->previewStart(m_selectedSlot);
         } else {
             onStatusChanged(static_cast<int>(m_model->status()), m_model->activeId());
@@ -402,6 +427,10 @@ DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
     m_escShortcut->setContext(Qt::ApplicationShortcut);
     m_escShortcut->setEnabled(false);
     connect(m_escShortcut, &QShortcut::activated, this, [this]() {
+        if (m_sendingRecording) {
+            emit stopSendingRequested();
+            return;
+        }
         if (m_renameEdit) {
             cancelRename();
             return;
@@ -520,8 +549,7 @@ void DvkPanel::togglePlayback(int id)
 {
     if (m_model->status() == VoiceKeyer::Playback && m_model->activeId() == id) {
         m_model->playbackStop(id);
-    } else if (m_model->canStartOperation() && m_unavailableReason.isEmpty()
-               && durationForSlot(id) > 0) {
+    } else if (slotStartable(id)) {
         // An empty slot can leave the radio keyed, so only a recorded one plays.
         m_model->playbackStart(id);
     }
@@ -549,6 +577,12 @@ void DvkPanel::setShortcutsEnabled(bool enabled, bool stopKeysAllowed)
 {
     m_shortcutsWanted = enabled;
     m_stopKeysAllowed = stopKeysAllowed;
+    refreshTransport();
+}
+
+void DvkPanel::setSendingRecording(bool sending)
+{
+    m_sendingRecording = sending;
     refreshTransport();
 }
 
@@ -584,11 +618,11 @@ void DvkPanel::refreshTransport()
     // still end an operation already in flight.
     const VoiceKeyer::Status s = m_model->status();
     const bool idle = m_model->canStartOperation();
-    const bool canStart = idle && m_unavailableReason.isEmpty();
-    const bool canPreview = idle && slotsEditable();   // the speakers need no radio
+    const bool startable = canStart() && m_unavailableReason.isEmpty();
+    const bool canPreview = canStart() && slotsEditable();   // the speakers need no radio
     const bool hasAudio = durationForSlot(m_selectedSlot) > 0;
-    m_recBtn->setEnabled(canStart || s == VoiceKeyer::Recording);
-    m_playBtn->setEnabled((canStart && hasAudio) || s == VoiceKeyer::Playback);
+    m_recBtn->setEnabled(startable || s == VoiceKeyer::Recording);
+    m_playBtn->setEnabled((startable && hasAudio) || s == VoiceKeyer::Playback);
     m_prevBtn->setEnabled((canPreview && hasAudio) || s == VoiceKeyer::Preview);
     m_stopBtn->setEnabled(!idle);
 
@@ -602,13 +636,13 @@ void DvkPanel::refreshTransport()
     const bool stopKeys = m_stopKeysAllowed && operationInFlight();
     for (int i = 0; i < m_fkeyBtns.size(); ++i) {
         const bool stopsPlayback = s == VoiceKeyer::Playback && m_model->activeId() == i + 1;
-        m_fkeyBtns[i]->setEnabled(available || stopsPlayback);
+        m_fkeyBtns[i]->setEnabled((available && !m_sendingRecording) || stopsPlayback);
         if (i < m_shortcuts.size()) {
             m_shortcuts[i]->setEnabled(m_shortcutsWanted || (stopKeys && stopsPlayback));
         }
     }
     if (m_escShortcut) {
-        m_escShortcut->setEnabled(m_shortcutsWanted || stopKeys);
+        m_escShortcut->setEnabled(m_shortcutsWanted || stopKeys || m_sendingRecording);
     }
 }
 
@@ -1141,10 +1175,16 @@ bool DvkPanel::stopSlotIfPlaying(int id)
     return false;
 }
 
+// Not while AetherTX's SEND has the transmitter: the radio's own keyer would
+// start in the same transmission and keep it keyed.
+bool DvkPanel::canStart() const
+{
+    return m_model->canStartOperation() && !m_sendingRecording;
+}
+
 bool DvkPanel::slotStartable(int id) const
 {
-    return m_model->canStartOperation() && m_unavailableReason.isEmpty()
-        && durationForSlot(id) > 0;
+    return canStart() && m_unavailableReason.isEmpty() && durationForSlot(id) > 0;
 }
 
 } // namespace AetherSDR

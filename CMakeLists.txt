@@ -7,7 +7,7 @@ if(POLICY CMP0156)
     cmake_policy(SET CMP0156 NEW)
 endif()
 
-project(AetherSDR VERSION 26.12.4 LANGUAGES C CXX)
+project(AetherSDR VERSION 27.1.1 LANGUAGES C CXX)
 
 # Source builds require the current GCC (maintainer ruling, 2026-12-13): the
 # compiler CI and the release AppImages build with. An older GCC fails here,
@@ -1243,6 +1243,7 @@ set(CORE_SOURCES
     src/core/backends/flex/FlexNtpSourceControls.cpp
     src/core/backends/flex/FlexSliceLifecycleControls.cpp
     src/core/backends/flex/FlexPanControls.cpp
+    src/core/backends/flex/FlexAntennaIqSource.cpp
     src/core/backends/flex/FlexAudioControls.cpp
     src/core/backends/flex/FlexStatusIngress.cpp
     src/core/backends/flex/FlexStatusDecoders.cpp
@@ -1250,6 +1251,9 @@ set(CORE_SOURCES
     src/core/backends/flex/FlexPttWireSession.cpp
     src/core/backends/flex/RadioConnection.cpp  # SmartSDR TCP command/reply/status wire
     src/core/backends/flex/CommandParser.cpp    # SmartSDR wire line parse/build
+    src/core/backends/flex/FlexDaxDelivery.cpp
+    src/core/backends/flex/FlexTxAudio.cpp
+    src/core/backends/flex/OpusTxPacer.cpp
     src/core/backends/flex/PanadapterStream.cpp # SmartSDR VITA-49 UDP receiver (DAX/IQ)
     src/core/backends/flex/VitaDscpMarker.cpp
     src/core/backends/flex/SmartLinkCredentials.cpp
@@ -1327,6 +1331,27 @@ set(CORE_SOURCES
     src/core/backends/rtl/RtlAudioMixer.cpp
     src/core/backends/rtl/RtlRfExtractor.cpp
     src/core/backends/rtl/RtlReceiverRegistry.cpp # RFC #5468 prepared receiver ownership; no USB dependency
+    src/core/TxLinearitySettings.cpp # owned config object, "TxLinearity" root key
+    src/core/terrain/TerrainAnalysis.cpp
+    src/core/terrain/TerrainElevationSource.cpp
+    src/core/terrain/TerrainAntennaFile.cpp
+    src/core/terrain/TerrainAntennaModel.cpp
+    src/core/terrain/TerrainFullWave.cpp
+    src/core/terrain/TerrainProfileFile.cpp
+    src/core/terrain/TerrainSettings.cpp
+    src/core/terrain/TerrainWireAntennas.cpp
+    src/core/terrain/TerrainWireSolver.cpp
+    src/core/txlinearity/SpectrumWindow.cpp
+    src/core/txlinearity/TxSpectrumAnalyzer.cpp
+    src/core/txlinearity/ImdAnalyzer.cpp
+    src/core/txlinearity/TxLinearitySafety.cpp
+    src/core/txlinearity/TwoToneEnvelope.cpp
+    src/core/txlinearity/ReferenceLimits.cpp
+    src/core/txlinearity/IqStreamCapture.cpp
+    src/core/txlinearity/LiveAnalyzer.cpp
+    src/core/txlinearity/LiveMonitor.cpp
+    src/core/txlinearity/OnAirRecorder.cpp
+    src/core/txlinearity/TxLinearityController.cpp
     ${AETHER_SETTINGS_SOURCES}
     src/core/SettingsCli.cpp        # AetherSDR --config
     src/core/RadioStateMemory.cpp   # RFC #4603 client-side radio memory
@@ -1336,6 +1361,8 @@ set(CORE_SOURCES
     src/core/FatalSignalRelease.cpp   # termination signals release the radio, any family
     src/core/HostTransmitPolicy.cpp   # whether this process offers host-keyed transmit
     src/core/QtAudioBackendGuard.cpp  # pre-QApplication: keeps Qt 6.12 off a crashing PipeWire backend
+    src/core/AetherAgcController.cpp
+    src/core/AetherAgcHandoff.cpp
     src/core/AgcTCalibrator.cpp
     src/core/AdaptiveFilterEngine.cpp
     src/core/OccupiedRegion.cpp
@@ -1362,12 +1389,24 @@ set(CORE_SOURCES
     src/core/Biquad.cpp
     src/core/StereoBiquad.cpp
     src/core/ClientEq.cpp
+    src/core/dsp/NrTap.cpp
+    src/core/dsp/AetherAgcStage.cpp
+    src/core/dsp/StereoLevelMatch.cpp
+    src/core/dsp/AutoAgcThreshold.cpp
+    src/core/dsp/WcpAgc.cpp
     src/core/ClientComp.cpp
     src/core/ClientGate.cpp
     src/core/ClientTube.cpp
     src/core/ClientPudu.cpp
     src/core/ClientPuduMonitor.cpp
     src/core/ClientReverb.cpp
+    src/core/ClientClarity.cpp  # network-steered clarity stage ahead of Final Output
+    src/core/ClientClarityJson.cpp
+    src/core/dsp/ClarityEngine.cpp
+    src/core/ClientCfc.cpp  # WDSP CFC multiband compressor stage (RFC #4836)
+    src/core/ClientCfcJson.cpp
+    src/core/ClientMultiband.cpp  # four-band compressor stage (RFC #4836)
+    src/core/ClientMultibandJson.cpp
     src/core/ClientPhaseRotator.cpp
     src/core/ClientFinalLimiter.cpp
     src/core/ClientTxTestTone.cpp
@@ -1441,6 +1480,14 @@ set(CORE_SOURCES
     src/core/EibiCodeMaps.cpp
     src/core/N1MMSpotClient.cpp
     src/core/N1MMSpotParser.cpp
+    src/core/PathForecast.cpp
+    src/core/PathForecastSettings.cpp
+    src/core/PathForecastView.cpp
+    src/core/PathForecastWeights.cpp
+    src/core/PathForecastModel.cpp
+    src/core/PathReportCollector.cpp
+    src/core/PathReportHistory.cpp
+    src/core/PathReportStore.cpp
     src/core/PropForecastClient.cpp
     src/core/SatelliteLocal.cpp           # satellite passes and Doppler (RFC #8282)
     src/core/SatelliteElementsStore.cpp   # public orbit-element cache
@@ -1449,6 +1496,7 @@ set(CORE_SOURCES
     src/core/PskReporterClient.cpp
     src/core/LocationAddressResolver.cpp
     src/core/MqttAntennaAlias.cpp
+    src/core/MqttRotorHeading.cpp
     src/core/MqttRadioState.cpp
     src/core/MqttSpotSelected.cpp
     src/core/MqttSettings.cpp
@@ -1527,6 +1575,9 @@ set(CORE_SOURCES
     src/core/TailnetLinkTelemetry.cpp   # link telemetry from the shim, for Network Diagnostics
     src/core/WaveformUploadState.cpp
     src/core/LegacyWaveformPackage.cpp
+    src/core/DiversityIqPair.cpp
+    src/core/DiversitySteering.cpp
+    src/core/EscAutopilot.cpp
     src/core/DigitalVoiceModeRegistry.cpp
     src/core/DigitalVoiceWaveformTelemetry.cpp
     src/core/DigitalVoiceWaveformProcess.cpp
@@ -1561,7 +1612,6 @@ set(CORE_SOURCES
     src/core/OleCompoundFile.cpp
     src/core/CabExtractor.cpp
     src/core/RNNoiseFilter.cpp
-    src/core/OpusTxPacer.cpp
     src/core/SpecbleachFilter.cpp
     src/core/CwDecoder.cpp
     src/core/TuningEstimator.cpp # CW tuning indicator: tone offset + confidence (#1494)
@@ -1651,6 +1701,11 @@ set(CORE_SOURCES
     src/core/aprs/AprsSettings.cpp
     src/core/aprs/AprsFillInDigipeater.cpp
 )
+# ClarityEngine runs on the TX audio thread every 8 ms. GCC's -O2 cost model
+# leaves its matrix and filter loops scalar, which doubles the time per hop;
+# -O3 reassociates nothing, so the output is the same.
+set_source_files_properties(src/core/dsp/ClarityEngine.cpp PROPERTIES COMPILE_OPTIONS
+    "$<$<AND:$<CXX_COMPILER_ID:GNU>,$<NOT:$<CONFIG:Debug>>>:-O3>")
 
 if(APPLE)
     list(APPEND CORE_SOURCES src/core/VirtualAudioBridge.cpp src/core/MacMicPermission.mm
@@ -1679,6 +1734,23 @@ set(MODEL_SOURCES
     src/models/DecoderAudioModel.cpp
     src/models/Ax25ReceiveModel.cpp
     src/models/TuningIndicatorModel.cpp # CW tuning indicator (#1494)
+    src/models/Ft8FrequencyList.cpp
+    src/models/Ft8ToolConfig.cpp
+    src/models/Ft8HighlightSchemes.cpp
+    src/models/Ft8FalseDecodeFilter.cpp
+    src/models/Ft8DecodeFilter.cpp
+    src/models/Ft8Highlighter.cpp
+    src/models/Ft8Alerts.cpp
+    src/models/Ft8AlertPlayer.cpp
+    src/models/Ft8LotwUsers.cpp
+    src/models/Ft8Saver.cpp
+    src/models/Ft8ReplayFile.cpp
+    src/models/Ft8Decoder.h
+    src/models/Ft8Jt9Decoder.cpp
+    src/models/Ft8Jt9Decoder.h
+    src/models/Ft8Jt9Ipc.h
+    src/models/Ft8ReceiveModel.cpp
+    src/models/Ft8Jt9Version.cpp
     src/models/Data2gReceiveModel.cpp
     src/models/Data2gSessionModel.cpp
     src/models/AprsDigipeaterModel.cpp
@@ -1702,6 +1774,7 @@ set(MODEL_SOURCES
     src/models/RadioModel_NtpSources.cpp
     src/models/RadioModel_SliceLifecycle.cpp
     src/models/RadioModel_SliceObservations.cpp
+    src/models/RadioModel_DigitalVoice.cpp
     src/models/RadioModel_DisplayObservations.cpp
     src/models/RadioModel_PanControls.cpp
     src/models/RadioModel_AudioControls.cpp
@@ -1721,14 +1794,23 @@ set(MODEL_SOURCES
     src/models/MeterModel.cpp
     src/models/TunerModel.cpp
     src/models/AmpModel.cpp
+    src/models/PassiveAmpModel.cpp
     src/models/TransmitModel.cpp
     src/models/EqualizerModel.cpp
     src/models/TnfModel.cpp
     src/models/UsbCableModel.cpp
     src/models/CquamModel.cpp
+    src/models/TxLinearityModel.cpp
+    src/models/DiversityModel.cpp
+    src/models/EscMemory.cpp
+    src/models/OnAirMonitor.cpp
+    src/models/RecordingSender.cpp
+    src/models/TxLinearityRun.cpp
     src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp
     src/models/SpotModel.cpp
+    src/models/PathForecastLayerModel.cpp
+    src/models/TerrainAnalysisModel.cpp
     src/models/CwxModel.cpp
     src/models/DvkModel.cpp
     src/models/VoiceKeyer.cpp
@@ -1759,6 +1841,12 @@ add_subdirectory(third_party/QGeoView/lib EXCLUDE_FROM_ALL)
 
 set(GUI_SOURCES
     src/gui/ControlAvailabilityRegistry.cpp
+    src/gui/TxLinearityPanel.cpp
+    src/gui/TxLinearityReport.cpp
+    src/gui/TxLinearityReportView.cpp
+    src/gui/TxPowerBar.cpp
+    src/gui/TxLinearityLiveView.cpp
+    src/gui/TxLinearitySpectrumView.cpp
     src/gui/MainWindow.cpp
     src/gui/MainWindowHelpers.cpp
     src/gui/WindowGeometryRestore.cpp
@@ -1804,10 +1892,16 @@ set(GUI_SOURCES
     src/gui/map/MapMarkerBatchItem.cpp
     src/gui/map/MapMarkerItem.cpp
     src/gui/map/MapPathBatchItem.cpp
+    src/gui/map/PathForecastHeat.cpp
+    src/gui/map/PathForecastPathItem.cpp
+    src/gui/map/PathForecastRoute.cpp
     src/gui/map/MapTerminatorItem.cpp
     src/gui/map/WeatherRadarPlaybackItem.cpp
     src/gui/map/WeatherRadarSource.cpp
     src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/PathForecastCaption.cpp
+    src/gui/PathForecastFeature.cpp
+    src/gui/PathForecastTable.cpp
     src/gui/PskReporterMapDialog.cpp
     src/gui/GpsLocationDialog.cpp
     src/gui/GpsSkyPlot.cpp
@@ -1838,6 +1932,8 @@ set(GUI_SOURCES
     src/gui/SliceColorManager.cpp
     src/gui/SliceLabel.cpp
     src/gui/VfoWidget.cpp
+    src/gui/VfoFlagGlass.cpp
+    src/gui/PanMenuGlass.cpp
     src/gui/DspAdvancedControls.cpp
     src/gui/TuningIndicatorBar.cpp # CW tuning indicator bar in the VFO flag (#1494)
     src/gui/VfoDisplayDefaults.cpp
@@ -1861,6 +1957,10 @@ set(GUI_SOURCES
     src/gui/Data2gMonitorPage.cpp
     src/gui/HfGatewayPage.cpp
     src/gui/AprsMessagesDialog.cpp
+    src/gui/Ft8Window.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/Ft8WaterfallWidget.cpp
     src/gui/AprsSymbolIcons.cpp
     src/gui/FlexControlDialog.cpp
     src/gui/PropDashboardDialog.cpp
@@ -1877,6 +1977,9 @@ set(GUI_SOURCES
     src/gui/AetherRxSettingsDialog.cpp
     src/gui/AetherTxSettingsDialog.cpp
     src/gui/AetherDspWidget.cpp
+    src/gui/AetherDspWidgetLight.cpp
+    src/gui/NrView.cpp
+    src/gui/GateView.cpp
     src/gui/CompactMetrics.cpp
     src/gui/ModeFilterPresets.cpp
     src/gui/ModemChrome.cpp
@@ -1896,6 +1999,10 @@ set(GUI_SOURCES
     src/gui/DxClusterStartupCommandsDialog.cpp
     src/gui/CallsignCard.cpp
     src/gui/CallsignLookupDialog.cpp
+    src/gui/TerrainAnalysisWindow.cpp
+    src/gui/TerrainGainView.cpp
+    src/gui/TerrainInstruments.cpp
+    src/gui/TerrainSceneView.cpp
     src/gui/CwxPanel.cpp
     src/gui/BandStackPanel.cpp
     src/gui/BandscopeDialog.cpp
@@ -1914,9 +2021,12 @@ set(GUI_SOURCES
     src/gui/Kpa500AdvancedWidget.cpp
     src/gui/SpeLcdWidget.cpp
     src/gui/VkampApplet.cpp
+    src/gui/PassiveAmpApplet.cpp
+    src/gui/PassiveAmpSettingsWidget.cpp
     src/gui/Kpa1500Applet.cpp
     src/gui/RfkitApplet.cpp
     src/gui/LpMeterApplet.cpp
+    src/gui/LpMeterSettingsDialog.cpp
     src/gui/Lp500MeterApplet.cpp
     src/gui/Ctr2ProxyPanel.cpp
     src/gui/FirmwareInstallDialog.cpp
@@ -1928,6 +2038,10 @@ set(GUI_SOURCES
     src/gui/RadeApplet.cpp
     src/gui/HealthApplet.cpp
     src/gui/PersistentDialog.cpp
+    src/gui/GlassGround.cpp
+    src/gui/GlassMenus.cpp
+    src/gui/GlassControls.cpp
+    src/gui/GlassPopups.cpp
     src/gui/AetherLabWidget.cpp
     src/gui/CanonWindow.cpp
     src/gui/CanonMessageBox.cpp
@@ -1968,6 +2082,7 @@ set(GUI_SOURCES
     src/gui/CrossNeedleMeterApplet.cpp
     src/gui/CrossNeedleMeterSettings.cpp
     src/gui/VuMeterSettings.cpp
+    src/gui/NewInstallDefaults.cpp
     src/gui/TunerApplet.cpp
     src/gui/AccessoryPanelWidgets.cpp
     src/gui/TxApplet.cpp
@@ -2002,6 +2117,7 @@ set(GUI_SOURCES
     src/gui/StripRxOutputPanel.cpp
     src/gui/ClientRxChainWidget.cpp
     src/gui/EditorFramelessTitleBar.cpp
+    src/gui/StageEditorGlass.cpp
     src/gui/containers/ContainerManager.cpp
     src/gui/containers/ContainerTitleBar.cpp
     src/gui/containers/ContainerWidget.cpp
@@ -2025,17 +2141,43 @@ set(GUI_SOURCES
     src/gui/DemoApplet.cpp                # demo mode — noise-scene control tile (RFC #4288)
     src/gui/ClientGateCurveWidget.cpp
     src/gui/ClientGateEditor.cpp
+    src/gui/AetherAgcView.cpp
+    src/gui/DiversityLevelsView.cpp
+    src/gui/DiversityView.cpp
+    src/gui/AgcKneeView.cpp
+    src/gui/StripAgcPanel.cpp
+    src/gui/StripDiversityPanel.cpp
     src/gui/StripGatePanel.cpp
     src/gui/ClientGateLevelView.cpp
     src/gui/ClientTubeApplet.cpp
     src/gui/ClientTubeCurveWidget.cpp
     src/gui/ClientTubeEditor.cpp
+    src/gui/CfcView.cpp
+    src/gui/CompView.cpp
+    src/gui/OutputView.cpp
+    src/gui/EqView.cpp
+    src/gui/ExciterView.cpp
+    src/gui/CrossoverStrip.cpp
+    src/gui/MultibandView.cpp
+    src/gui/ReverbView.cpp
+    src/gui/StageControls.cpp
+    src/gui/LightCombo.cpp
+    src/gui/StageLight.cpp
+    src/gui/StageView.cpp
+    src/gui/TubeView.cpp
     src/gui/StripTubePanel.cpp
     src/gui/ClientPuduApplet.cpp
     src/gui/ClientPuduEditor.cpp
     src/gui/StripPuduPanel.cpp
     src/gui/ClientReverbApplet.cpp
     src/gui/StripReverbPanel.cpp
+    src/gui/AetherVoiceDial.cpp
+    src/gui/StripAetherVoicePanel.cpp
+    src/gui/ClientCfcApplet.cpp
+    src/gui/ClientCfcCurveWidget.cpp
+    src/gui/StripCfcPanel.cpp
+    src/gui/ClientMultibandApplet.cpp
+    src/gui/StripMultibandPanel.cpp
     src/gui/StripWaveformPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
     src/gui/AetherialAudioStrip.cpp
@@ -2067,6 +2209,7 @@ set(GUI_SOURCES
     src/gui/SatelliteApplet.cpp
     src/gui/GreenHeronApplet.cpp
     src/gui/TitleBar.cpp
+    src/gui/CanonStatusBar.cpp
     src/gui/RoundedMenu.cpp
     src/gui/StatusIndicator.cpp
     src/gui/BrandMark.cpp
@@ -2232,6 +2375,32 @@ if(MSVC)
     target_compile_options(aether_qrcodegen PRIVATE /w)
 else()
     target_compile_options(aether_qrcodegen PRIVATE -w)
+endif()
+
+# Bundled nec2++ 2.3.6 (GPL-2.0-or-later) with the Eigen 5.0.1 headers it needs
+# (MPL-2.0): solves the antennas of Terrain Analysis that are made of wires. Its
+# headers have names like common.h and config.h, so only the one file that calls
+# it sees them. Without Eigen's vector code every CPU gives the same numbers, at
+# the same speed.
+file(GLOB AETHER_NECPP_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/third_party/necpp/src/*.cpp)
+add_library(aether_necpp STATIC ${AETHER_NECPP_SOURCES})
+set(AETHER_NECPP_INCLUDES
+    ${CMAKE_SOURCE_DIR}/third_party/necpp/src
+    ${CMAKE_SOURCE_DIR}/third_party/necpp/eigen)
+target_include_directories(aether_necpp PRIVATE ${AETHER_NECPP_INCLUDES})
+target_compile_definitions(aether_necpp PRIVATE EIGEN_DONT_VECTORIZE)
+set_target_properties(aether_necpp PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set(AETHER_NECPP_CALLER src/core/terrain/TerrainWireSolver.cpp)
+set_source_files_properties(${AETHER_NECPP_CALLER} PROPERTIES
+    INCLUDE_DIRECTORIES "${AETHER_NECPP_INCLUDES}"
+    COMPILE_DEFINITIONS "EIGEN_DONT_VECTORIZE")
+if(MSVC)
+    target_compile_options(aether_necpp PRIVATE /w /bigobj)
+    target_compile_definitions(aether_necpp PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+    set_source_files_properties(${AETHER_NECPP_CALLER} PROPERTIES COMPILE_OPTIONS "/bigobj")
+else()
+    # Eigen is dozens of times slower without optimization.
+    target_compile_options(aether_necpp PRIVATE -w $<$<CONFIG:Debug>:-O2>)
 endif()
 
 # Bundled zstd 1.5.7 (BSD), decompressor only: applies the in-app update's
@@ -2459,6 +2628,13 @@ qt_add_resources(RESOURCES resources/resources.qrc resources/radar.qrc)
 # platform shims, and FFTW dependency remain private to aethercore.
 add_subdirectory(third_party/wdsp EXCLUDE_FROM_ALL)
 
+# Checked against a Python reference: a fused multiply-add can put an input on
+# the other side of a tree's threshold. MSVC's default (/fp:precise) has none.
+if(NOT MSVC)
+    set_source_files_properties(src/core/PathForecast.cpp
+        PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+endif()
+
 # aetherd RFC step 1: engine static library — src/core + src/models
 # plus the vendored C/C++ sources those engine files compile against
 # (rnnoise, ggmorse, RADE, specbleach; mosquitto/rtmidi are appended below in
@@ -2479,6 +2655,7 @@ set_target_properties(aethercore PROPERTIES DEFINE_SYMBOL "")
 target_link_libraries(aethercore PRIVATE aether::wdsp)
 target_link_libraries(aethercore PRIVATE aether_monocypher)   # core: EspFirmwareCatalog, UpdateStager
 target_link_libraries(aethercore PRIVATE aether_zstd)         # core: UpdateStager
+target_link_libraries(aethercore PRIVATE aether_necpp)        # core: TerrainWireSolver
 target_compile_definitions(aethercore PRIVATE
     AETHER_FIRMWARE_DEV_OVERRIDES=$<BOOL:${AETHER_FIRMWARE_DEV_OVERRIDES}>
     AETHER_UPDATE_DEV_OVERRIDES=$<BOOL:${AETHER_UPDATE_DEV_OVERRIDES}>)
@@ -3634,7 +3811,11 @@ elseif(RTLSDR_FOUND AND RTL_FFTW3F_FOUND)
         src/core/backends/rtl/RtlSdrWorker.cpp
         src/core/backends/rtl/RtlSdrWorker.h
         src/core/backends/rtl/RtlSdrDdc.cpp
-        src/core/backends/rtl/RtlSdrDdc.h)
+        src/core/backends/rtl/RtlSdrDdc.h
+        src/core/backends/rtl/RtlTcpDevice.cpp
+        src/core/backends/rtl/RtlTcpDevice.h
+        src/core/backends/rtl/RtlTcpPacer.h
+        src/core/backends/rtl/RtlTcpStreamClock.h)
 elseif(RTLSDR_FOUND AND NOT RTL_FFTW3F_FOUND)
     message(STATUS "RTL-SDR ... disabled — librtlsdr found but fftw3f missing. Install fftw3f (e.g. libfftw3-dev), or configure with -DENABLE_RTL=OFF.")
 else()

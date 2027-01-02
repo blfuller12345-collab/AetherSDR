@@ -6,8 +6,11 @@
 #include "WaveformWidget.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/SettingsHelpers.h"
 
 #include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -21,11 +24,21 @@ namespace {
 constexpr const char* kWindowStyle =
     "QWidget { background: {{color.background.0}}; color: {{color.text.primary}}; }"
     "QLabel  { background: transparent; color: {{color.text.secondary}}; font-size: 11px; }";
+
+// One object for AetherRX's waveform: {"zoomPercent": 170}.
+constexpr auto kRxSettingsKey = "AetherRxWaveform";
+
+QJsonObject rxSettings()
+{
+    return QJsonDocument::fromJson(
+        AppSettings::instance().value(kRxSettingsKey).toString().toUtf8()).object();
+}
 }
 
-StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent)
+StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent, StageLook look)
     : QWidget(parent)
     , m_audio(engine)
+    , m_look(look)
 {
     const QString title = QString::fromUtf8("Aetherial Waveform \xe2\x80\x94 TX");
     setWindowTitle(title);
@@ -43,7 +56,8 @@ StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent)
     // reads as a heavy header in this row.  Drop both so the panel
     // wears just the title text on the panel's own background.
     titleBar->setControlsVisible(false);
-    titleBar->setStyleSheet("background: transparent;");
+    // Through ThemeManager: a sheet set directly is lost at the next theme change.
+    ThemeManager::instance().applyStyleSheet(titleBar, QStringLiteral("background: transparent;"));
 
     // View-mode cycle button lives on the title-bar row.  Single press
     // advances Scope → Envelope → History → Scope.  Default starts on
@@ -87,7 +101,15 @@ StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent)
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_windowLbl, "QLabel { background: transparent; color: {{color.text.secondary}};"
         " font-size: 10px; font-weight: bold; }");
 
+    if (look == StageLook::Light) {
+        stagelight::styleChip(m_modeBtn);
+        stagelight::styleSlider(m_windowSlider);
+        m_windowSlider->setMinimumWidth(60);
+        m_windowSlider->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    }
+
     auto* titleRow = new QHBoxLayout;
+    m_titleRow = titleRow;
     titleRow->setContentsMargins(0, 0, 0, 0);
     titleRow->setSpacing(4);
     titleRow->addWidget(titleBar, 1);
@@ -123,6 +145,11 @@ StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent)
     // re-wires the source tap to the RX-side scope signal.
     m_waveform->setTransmitting(true);
     root->addWidget(m_waveform);
+
+    if (look == StageLook::Light) {
+        // The page's picture stands above; the scope gives way to it.
+        m_waveform->setMinimumHeight(94);
+    }
 
     applyViewMode();
 
@@ -188,6 +215,14 @@ void StripWaveformPanel::showForRx()
     // RX side wants the widget to render its RX buffer — flip the
     // transmitting pin off so the StripWaveform falls back to RX.
     if (m_waveform) m_waveform->setTransmitting(false);
+    if (m_look == StageLook::Light) {
+        // AetherRX's last page has no picture above: the scope has the room.
+        auto* column = static_cast<QVBoxLayout*>(layout());
+        column->setStretch(0, 0);
+        m_waveform->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+        column->setStretch(column->indexOf(m_waveform), 1);
+        addZoom();
+    }
     // Restore the RX-side saved zoom window (independent of TX).
     const int savedSec = std::clamp(
         AppSettings::instance().value(windowSettingsKey(), "20").toInt(),
@@ -200,6 +235,66 @@ void StripWaveformPanel::showForRx()
     show();
     raise();
     activateWindow();
+}
+
+void StripWaveformPanel::addZoom()
+{
+    if (m_zoomSlider) { return; }
+    m_titleBar->hide();
+
+    const auto label = [this](const QString& text) {
+        auto* l = new QLabel(text, this);
+        ThemeManager::instance().applyStyleSheet(l, QStringLiteral(
+            "QLabel { background: transparent; color: {{color.text.secondary}}; font-size: 10px; }"));
+        return l;
+    };
+    // Range and steps as in the Waveform applet.
+    m_zoomSlider = new QSlider(Qt::Horizontal, this);
+    m_zoomSlider->setObjectName(QStringLiteral("stripWaveformZoomSlider"));
+    m_zoomSlider->setAccessibleName(tr("Waveform zoom"));
+    m_zoomSlider->setToolTip(tr("How tall the waveform is drawn. The sound doesn't change."));
+    m_zoomSlider->setRange(100, 600);
+    m_zoomSlider->setSingleStep(10);
+    m_zoomSlider->setPageStep(50);
+    m_zoomSlider->setFixedHeight(14);
+    stagelight::styleSlider(m_zoomSlider);
+    auto* value = new QLabel(this);
+    value->setFixedWidth(32);
+    value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    ThemeManager::instance().applyStyleSheet(value, QStringLiteral(
+        "QLabel { background: transparent; color: {{color.text.secondary}};"
+        " font-size: 10px; font-weight: bold; }"));
+
+    for (QSlider* slider : {m_zoomSlider, m_windowSlider}) {
+        slider->setMinimumWidth(60);
+        slider->setMaximumWidth(QWIDGETSIZE_MAX);
+        slider->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    int at = m_titleRow->indexOf(m_windowSlider);
+    m_titleRow->insertWidget(at++, label(tr("Zoom")));
+    m_titleRow->insertWidget(at++, m_zoomSlider, 1);
+    m_titleRow->insertWidget(at++, value);
+    m_titleRow->insertSpacing(at++, 10);
+    m_titleRow->insertWidget(at++, label(tr("Window")));
+    m_titleRow->setStretch(at, 1);
+    setTabOrder(m_zoomSlider, m_windowSlider);
+
+    const auto apply = [this, value](int percent) {
+        m_waveform->setAmplitudeZoom(percent / 100.0f);
+        const QString text = QStringLiteral("%1x").arg(percent / 100.0, 0, 'f', 1);
+        value->setText(text);
+        m_zoomSlider->setAccessibleDescription(text);  // the slider itself says 170
+    };
+    m_zoomSlider->setValue(rxSettings().value(QStringLiteral("zoomPercent")).toInt(170));
+    apply(m_zoomSlider->value());
+    connectSliderSetting(m_zoomSlider, apply, [](int percent) {
+        QJsonObject settings = rxSettings();
+        settings.insert(QStringLiteral("zoomPercent"), percent);
+        auto& store = AppSettings::instance();
+        store.setValue(kRxSettingsKey,
+                       QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Compact)));
+        store.save();
+    });
 }
 
 void StripWaveformPanel::syncControlsFromEngine()

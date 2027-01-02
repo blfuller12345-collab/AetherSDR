@@ -1,6 +1,7 @@
 #include "PooDooLogo.h"
 #include "PanelTick.h"
 #include "core/ClientPudu.h"
+#include "TileGlass.h"
 
 #include <QFont>
 #include <QFontMetricsF>
@@ -75,7 +76,8 @@ void PooDooLogo::paintEvent(QPaintEvent*)
     // want the logo visible (text is always legible), so text alpha
     // has a floor; the GLOW is what pulses dramatically.
     const int textAlpha = 180 + static_cast<int>(pulse * 75.0f);
-    QColor textColor(0xf2, 0xc1, 0x4e, std::clamp(textAlpha, 0, 255));
+    QColor textColor = tileglass::color(this, "accent", QColor(0xf2, 0xc1, 0x4e));
+    textColor.setAlpha(std::clamp(textAlpha, 0, 255));
 
     // Glow — a radial gradient centred on the logo, intensity scales
     // with pulse.  Fully off at rest (alpha 0) → bright amber halo
@@ -104,8 +106,8 @@ void PooDooLogo::paintEvent(QPaintEvent*)
         : m_wordmark;
 
     // Size off the height, then take it back down until it fits the width.
-    // The mark is set per instance — "PooDoo™" on some surfaces, "AetherVoice™"
-    // on the strip panel — and height alone sized the longer one straight off
+    // The mark is set per instance — "PooDoo™" on one surface, "Exciter" on
+    // the others — and height alone would size a longer one straight off
     // both edges of the widget, losing its first and last glyph. Advance is
     // near-linear in pixel size, so one proportional correction lands it; the
     // loop is a guard for the rounding, not the method.
@@ -131,8 +133,8 @@ void PooDooLogo::paintEvent(QPaintEvent*)
     // Subtle scanline / chrome underline — a horizontal dim line
     // under the text grounds the logo visually.  Alpha also pulses
     // so the whole mark feels tied together.
-    QColor underline(0x5a, 0x3a, 0x0e,
-                     80 + static_cast<int>(pulse * 120.0f));
+    QColor underline = tileglass::color(this, "lineHi", QColor(0x5a, 0x3a, 0x0e));
+    underline.setAlpha(80 + static_cast<int>(pulse * 120.0f));
     p.setPen(QPen(underline, 1.2));
     const float uy = r.bottom() - 3.0f;
     const float ux1 = r.left() + r.width() * 0.15f;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TileGlass.h"
 #include "DragValuePopup.h"
 #include "MeterSmoother.h"
 #include "core/ThemeManager.h"
@@ -47,6 +48,10 @@ public:
             update();
         });
 
+        m_staleTimer.setSingleShot(true);
+        m_staleTimer.setInterval(kStaleLevelMs);
+        connect(&m_staleTimer, &QTimer::timeout, this, [this]() { setLevel(0.0f); });
+
         // Live re-theme: repaint when the user switches themes so the
         // background / level / accent tokens resolve to their new values.
         connect(&ThemeManager::instance(), &ThemeManager::themeChanged,
@@ -90,9 +95,18 @@ public:
     // interpolates the displayed bar toward this target with the
     // shared MeterSmoother ballistics, so high-rate setLevel() calls
     // from the audio thread don't twitch the bar.
+    //
+    // The feeds report only while audio arrives: when an over ends or a client
+    // leaves there is no last zero (#8334). A level not renewed within
+    // kStaleLevelMs therefore falls to empty.
     void setLevel(float l) {
         if (!std::isfinite(l)) { l = 0.0f; }
         l = std::clamp(l, 0.0f, 1.0f);
+        if (l > 0.0f) {
+            m_staleTimer.start();
+        } else {
+            m_staleTimer.stop();
+        }
         m_smooth.setTarget(l);
         if (!m_smooth.needsAnimation()) {
             if (m_animTimer.isActive()) m_animTimer.stop();
@@ -121,14 +135,16 @@ protected:
         // these.  Alpha-modulated forms preserve the original level-fill
         // translucency that lets the underlying gain fill show through.
         auto& tm = ThemeManager::instance();
-        const QColor bgColour     = tm.color("color.background.0");
-        const QColor borderColour = tm.color("color.background.1");
-        const QColor accent       = tm.color("color.accent");
+        const QColor bgColour     = tm.color(this, "color.background.0");
+        const QColor borderColour = tm.color(this, "color.background.1");
+        const QColor accent       = tm.color(this, "color.accent");
 
         // Background
-        p.fillRect(rect(), bgColour);
-        p.setPen(borderColour);
-        p.drawRect(rect().adjusted(0, 0, -1, -1));
+        if (!tileglass::drawWell(p, this, rect(), 3.0)) {
+            p.fillRect(rect(), bgColour);
+            p.setPen(borderColour);
+            p.drawRect(rect().adjusted(0, 0, -1, -1));
+        }
 
         const float lvl = m_logarithmicLevel ? level() : m_smooth.value() * m_gain;
         if (lvl > 0.0f) {
@@ -137,11 +153,11 @@ protected:
             // warning yellow approaching peak, danger red at clip.
             QColor fillColor;
             if (lvl < 0.7f) {
-                fillColor = tm.color("color.accent.dim");
+                fillColor = tm.color(this, "color.accent.dim");
             } else if (lvl < 0.9f) {
-                fillColor = tm.color("color.accent.warning");
+                fillColor = tm.color(this, "color.accent.warning");
             } else {
-                fillColor = tm.color("color.accent.danger");
+                fillColor = tm.color(this, "color.accent.danger");
             }
             fillColor.setAlpha(120);
             p.fillRect(margin, margin, fillW, barH, fillColor);
@@ -276,11 +292,16 @@ private:
                                     dragValueText());
     }
 
+    // The slowest feed is DAX: one report per ten audio blocks, about 430 ms
+    // apart at PipeWire's usual largest quantum (2048 at 48 kHz).
+    static constexpr int kStaleLevelMs = 1000;
+
     float         m_gain{0.5f};
     bool          m_logarithmicLevel{false};
     MeterSmoother m_smooth;
     QTimer        m_animTimer;
     QElapsedTimer m_animElapsed;
+    QTimer        m_staleTimer;
     DragValueFormatter m_dragValueFormatter;
     DragValuePopup* m_dragValuePopup{nullptr};
     bool          m_dragValuePopupEnabled{true};

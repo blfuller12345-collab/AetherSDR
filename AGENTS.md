@@ -353,7 +353,7 @@ Full dependency list is in `README.md`. If a change needs a new test
 
 ### Version and release files
 
-Current version: **26.12.4**.
+Current version: **27.1.1**.
 Versioning scheme is **CalVer** (`YY.M.patch[.hotfix]`) starting from v26.5.1,
 the 1.0-equivalent. Hotfix sub-patches use a 4th component (e.g. 26.5.2.1).
 Earlier tags used semver through v0.9.8.
@@ -392,12 +392,24 @@ that both add one conflict with each other. Reviewers: do not ask for a
 
 Required checks on `main`: `build`, `check-windows`, `macos-gate`, and
 `Static checks` (each job runs ~10 min; a PR run is ~15 min wall-clock).
-`macos-gate` passes when `check-macos` succeeds, or when GitHub's macOS pool
-never gave it a runner (cancelled with no steps); any other result fails it.
-`macos-runner-retry.yml` re-runs starved jobs, at most twice per run. For `main`
-and PRs by people with write access, a starved job may also run on a backup Mac
-or the Mac farm (`macos-backup.yml`); its `macOS backup` status is informational. Signed
-commits required, CODEOWNERS review required, conversations must be resolved,
+For team PRs, `macos-farm` offers the merge to the controller in
+`aethersdr/aetherclaude` (`bin/mac_ci.py`) for 60 seconds. The controller
+checks write access, fork ownership and merge parents before dispatching
+`macos-backup.yml`. The farm waits for CI to select that exact run before
+checkout. `macos-gate` accepts its completed build and tests directly. A
+build or test failure blocks the PR. A missed pickup or a completed job
+without a verdict sends the build to `check-macos-hosted` on GitHub. A slow
+build or a lost API response after pickup cannot trigger a concurrent build.
+Other PRs and `main` use hosted Macs. While a hosted job of a team PR or `main`
+waits for a Mac, or if it never got one, the controller also sends the build to
+the maintainers' other Macs. If a PR passes there first, the controller cancels
+the waiting run, `macos-farm` runs again and accepts that pass, and no hosted Mac
+is needed. Only hosted jobs cancelled with no
+runner and no steps qualify for the starvation exception and automatic
+retry (at most twice). Keep the dispatch title and acknowledgement step
+names in sync across the two workflows.
+
+Signed commits required, CODEOWNERS review required, conversations must be resolved,
 stale approvals are dismissed on push, branches auto-delete after merge. CI
 runs in Docker image `ghcr.io/aethersdr/aethersdr-ci:latest`; a new
 `find_package(...)` needs its `-dev` package in `.github/docker/Dockerfile`.

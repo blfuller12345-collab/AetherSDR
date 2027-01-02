@@ -1,9 +1,12 @@
 #include "PanadapterStack.h"
+#include "CanonIndicators.h"
+#include "GlassGround.h"
 #include "BandStackPanel.h"
 #include "FloatingRestorePolicy.h"
 #include "PanFloatingWindow.h"
 #include "PanadapterApplet.h"
 #include "PanadapterRenderScheduler.h"
+#include "RoundedMenu.h"
 #include "SpectrumWidget.h"
 #include "LockFileReclaim.h"
 #include "core/AppSettings.h"
@@ -94,6 +97,7 @@ PanadapterStack::PanadapterStack(QWidget* parent)
 
     // Band stack panel (hidden by default, left of panadapter)
     m_bandStackPanel = new BandStackPanel(this);
+    new GlassGround(m_bandStackPanel, nullptr, nullptr);
     m_bandStackPanel->setVisible(false);
     hbox->addWidget(m_bandStackPanel);
 
@@ -102,7 +106,25 @@ PanadapterStack::PanadapterStack(QWidget* parent)
     m_splitter->setChildrenCollapsible(false);
     hbox->addWidget(m_splitter, 1);
 
+    // What shows when every panadapter is popped out. The glass colors need a
+    // scope, and it is the backdrop's own: the panadapters keep theirs.
+    m_backdrop = new QWidget(this);
+    m_backdrop->setAttribute(Qt::WA_TransparentForMouseEvents);
+    theme::setContainer(m_backdrop, QStringLiteral("dialog"));
+    new GlassGround(m_backdrop, nullptr, nullptr);
+    m_backdrop->lower();
+    applyCanonSheet(this, [] {   // on the stack: a new layout makes a new splitter
+        return glassMenus()
+            ? QStringLiteral("AetherSDR--PanadapterStack > QSplitter { background: transparent; }") : QString();
+    });
+
     checkFloatingRestore();
+}
+
+void PanadapterStack::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    m_backdrop->setGeometry(rect());
 }
 
 void PanadapterStack::checkFloatingRestore()
