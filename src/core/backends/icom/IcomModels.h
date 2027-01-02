@@ -240,6 +240,7 @@ struct CwTextKeyerProfile {
     int minWpm = 6;
     int maxWpm = 48;
     int maxMessageChars = 30;
+    int memoryKeyerSlots = 8;
 };
 
 struct RxAntennaProfile {

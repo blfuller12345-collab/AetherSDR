@@ -812,6 +812,15 @@ struct RadioCapabilities {
     std::optional<DspParameterControl> dspParameters;
     bool hasExtendedDsp = false;   // extended firmware DSP filters (NRS/RNN/NRF)
 
+    // The noise filters this radio runs, each with the license feature it
+    // refuses the filter without (empty: runs unlicensed). A filter left out is
+    // one the radio does not have. Absent record: no per-filter declaration.
+    struct RadioNoiseFilterControl {
+        enum class Filter { Nrl, Nrs, Rnn, Nrf, Anfl, Anft };
+        QMap<Filter, QString> requiredLicenseFeature;
+    };
+    std::optional<RadioNoiseFilterControl> radioNoiseFilterControl;
+
     // WDSP LMS/FFT filter family: NRL, ANFL, ANFT. Narrower than hasRadioSideDsp and
     // orthogonal to hasExtendedDsp: an Icom has radio-side NR/NB/notch but no LMS
     // filters, so these buttons would reach no register. Flex only today; named
@@ -1158,6 +1167,7 @@ struct RadioCapabilities {
     // modifiers. The CI-V text keyer sends a whole message at a time.
     QString cwTextKeyerName{QStringLiteral("CWX")};
     std::optional<CwTextControl> cwTextControl;
+    std::optional<CwStoredMacrosControl> cwStoredMacrosControl;
     int cwTextMinWpm = 5;
     int cwTextMaxWpm = 100;
     int cwTextMaxMessageChars = 0;  // 0 = backend has no fixed whole-message limit

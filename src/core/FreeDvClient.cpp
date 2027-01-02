@@ -92,7 +92,7 @@ void FreeDvClient::startConnection()
     m_stations.clear();
     m_intentionalDisconnect = false;
     m_reconnectAttempts = 0;
-    m_ws->open(m_serverUrl);
+    m_ws->open(QUrl(WsUrl));
     emit started();
 }
 
@@ -142,7 +142,7 @@ void FreeDvClient::onWsDisconnected()
         m_authNeedsRefresh = false;
         m_reconnectAttempts = 0;
         qCDebug(lcDxCluster) << "FreeDvClient: reconnecting with updated auth";
-        m_ws->open(m_serverUrl);
+        m_ws->open(QUrl(WsUrl));
         return;
     }
 
@@ -167,7 +167,7 @@ void FreeDvClient::onReconnectTimer()
     if (m_intentionalDisconnect) return;
     m_reconnectAttempts++;
     qCDebug(lcDxCluster) << "FreeDvClient: reconnect attempt" << m_reconnectAttempts;
-    m_ws->open(m_serverUrl);
+    m_ws->open(QUrl(WsUrl));
 }
 
 // ── Engine.IO / Socket.IO framing ───────────────────────────────────────
@@ -460,9 +460,9 @@ void FreeDvClient::onMessageUpdate(const QJsonObject& data)
 
 void FreeDvClient::onBulkUpdate(const QJsonArray& pairs)
 {
-    // The roster comes as one bulk_update, and live events then come in small
+    // The station list comes as one bulk_update, and live events then come in small
     // ones too. What a bundle says of a station that joins in that same bundle is
-    // its state so far; the rest is happening now. (Found by OksaSDR, OH6OKSA.)
+    // its state so far; the rest is happening now.
     QSet<QString> joining;
     for (const auto& item : pairs) {
         const QJsonArray pair = item.toArray();

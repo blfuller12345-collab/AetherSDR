@@ -173,6 +173,7 @@ Several TCI programs can be connected at once, and each keys the slice it asked 
 - **Every refused PTT is answered with `trx:<n>,false;`**, including a second client trying to key while another holds TCI PTT.
 - A key-up while the radio is already transmitting for another reason (MOX, VOX, tune, a hardware PTT or another station) is not carried out. AetherSDR accepts no transmit audio from that client, the transmission carries on, and the key-up is not carried out when it ends either. TCI has no separate refusal reply, so the key-up is answered with that receiver's actual state: `trx:<n>,true;` when it is the receiver on the air, `trx:<n>,false;` when another receiver is transmitting.
 - On a [RAD2](./rade-digital-voice.md) slice, a plain `trx:<n>,true;` transmits your PC microphone. A key-up that asks to send the program's own audio (`trx:<n>,true,tci;` or `trx:<n>,true,dax;`) is refused, and the status bar says why. Use another mode, such as DIGU, for that program.
+- A slice in RAD2 or FDVU is reported as `digu`, and one in FDVL as `digl`. Setting that same name leaves the slice in its mode, so to use DIGU or DIGL there, select it in AetherSDR first.
 - WSJT-X reports "TCI failed to set ptt" when its key-up gets no answer. A `trx:<n>,false;` answer turns its PTT off without that message.
 - A client that keys again while the radio is still unkeying from its own `trx:<n>,false;` (VOX, a voice keyer) is answered once the radio is back in receive: the new key-up is carried out then and confirmed with `trx:<n>,true;`. The `trx:<n>,false;` for the finished over arrives first; it reports the unkey and is not the answer to the new key-up. If the radio does not get back to receive within about 1.25 s of the first key-up, the key-up is refused with `trx:<n>,false;`; repeating it does not extend that time. A key-up for a different receiver from a client whose key-up is held refuses both, each with `trx:<n>,false;`. If the session ends first (the transmitting client disconnects or its TX slice closes), the held key-up is refused with `trx:<n>,false;`. A radio disconnect answers with `trx:<n>,false;` every key-up still waiting, held or queued, and one the radio has not yet confirmed; a key-up sent while transmit is moving to another slice can go unanswered.
 - On Icom, AetherSDR waits for CI-V to confirm receive after an unkey. A key-up sent within about 0.5 s of the release, by the client that released or by another, is held the same way, under the same 1.25 s deadline. Within that 0.5 s, a key-up from another client takes its place, and the earlier one is refused with `trx:<n>,false;`. After that 0.5 s, while receive is still unconfirmed, a key-up from a client with nothing held is answered at once and is not carried out: the transmitting client gets `trx:<n>,true;`, the state AetherSDR last reported, and any other client gets `trx:<n>,false;`. If the radio disconnects while receive is still unconfirmed, AetherSDR reports `trx:<n>,false;` itself. A late confirmation cannot restart an expired transmission request.
@@ -256,8 +257,7 @@ removing the subscription. The radio audio stream is released after the last
 Line Out listener stops unless PC playback still needs it; consent alone does
 not keep the stream open.
 Server-side `line_out_recorder_*` file recording is not implemented.
-Live TX, MON and multi-client recording qualification remain outstanding
-([#6410](https://github.com/aethersdr/AetherSDR/issues/6410)).
+Live TX, MON and multi-client recording qualification remain outstanding.
 
 ### TX overflow handling
 
@@ -476,9 +476,7 @@ spec-compliance bug. The older extensions (`rx_record`, `rx_play`, `tx_gain`,
 `active_slice`, `rx_ctun_ex`) and the `dsb` modulation value are frozen: they
 keep working but gain nothing new. Only the maintainer can waive an item, by
 saying so on the pull request. The contributor rules are in
-[`AGENTS.md`](https://github.com/aethersdr/AetherSDR/blob/main/AGENTS.md#tci-extensions-beyond-tci-21)
-and were ruled on
-[#7312](https://github.com/aethersdr/AetherSDR/issues/7312).
+[`AGENTS.md`](https://github.com/aethersdr/AetherSDR/blob/main/AGENTS.md#tci-extensions-beyond-tci-21).
 
 #### Focused slice: `active_slice`
 
@@ -758,13 +756,6 @@ aethersdr_tx_power_max:0;         # the same, naming the transmitting receiver
 - A receive-only radio, such as an RTL-SDR, is not offered it, and neither is
   a radio with no reported ceiling: one that has not reported it yet, or an
   Icom without a power table.
-
-## Known issues
-
-- If a client that holds PTT dies without closing its connection (power loss, a pulled cable, a dropped Wi-Fi link), the radio stays keyed until the operating system gives up on the TCP connection ([#5985](https://github.com/aethersdr/AetherSDR/issues/5985)).
-- Transmit audio from a TCI client passes through the Phone/CW microphone chain, so the mic profile, **MIC** level and **PROC** change what a digital-mode client puts on the air ([#5844](https://github.com/aethersdr/AetherSDR/issues/5844)).
-- A cross-band tune from a TCI client does not recall the radio's band stack, so the per-band antenna, mode and filters are not restored ([#3543](https://github.com/aethersdr/AetherSDR/issues/3543)).
-- The TCI port listens on every network interface with no password, so any machine that can reach it can tune and key the radio ([#5296](https://github.com/aethersdr/AetherSDR/issues/5296)).
 
 ## Troubleshooting
 
