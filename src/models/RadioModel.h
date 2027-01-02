@@ -773,6 +773,7 @@ public:
     bool hasDualBandSwitch() const;   // IC-9700: one band or both
     bool dualBandsOpen() const;
     void setSteadyRadioDisplay(bool steady);
+    QString packetAudioProblem() const;   // empty when none is known
     void setDimRadioScreen(bool dim);
     void createAudioStream();
     // An operator CLICK on the PC Audio button. On an Icom this asks the radio

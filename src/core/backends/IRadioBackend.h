@@ -294,6 +294,9 @@ public:
     // Keep the radio's scope on the active band instead of sharing it.
     virtual void setSteadyRadioDisplay(bool steady) { Q_UNUSED(steady); }
     virtual void setDimRadioScreen(bool dim) { Q_UNUSED(dim); }
+    // Why packet audio would not reach the transmitter, in words for the
+    // operator. Empty when nothing is known to stand in the way.
+    virtual QString packetAudioProblem() const { return {}; }
     virtual ReceiveDispatch requestPanLifecycle(const PanLifecycleRequest& request,
         const PanLifecycleCompletion& = {}, const RadioControlFence& current = {})
     {

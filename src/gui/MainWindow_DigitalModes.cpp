@@ -221,7 +221,8 @@ void MainWindow::stopDigitalVoiceService(bool waitForExit)
 
 void MainWindow::showAx25HfPacketDecodeDialog()
 {
-    SliceModel* slice = activeSlice();
+    // While DIGI runs the modem stays on its slice: another one would stop it.
+    SliceModel* slice = m_digiState == DigiState::On && m_digiSlice ? m_digiSlice.data() : activeSlice();
 
     // Construct on first open if it didn't already come up via
     // startKissTncOnStartupIfConfigured(). Intentionally NOT using

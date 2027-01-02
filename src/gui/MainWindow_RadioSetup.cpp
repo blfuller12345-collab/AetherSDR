@@ -88,6 +88,7 @@ void MainWindow::wireRadioSetupMemory()
     });
 
     wireDualBands();
+    wireDigi();
 
     auto* publish = new QTimer(this);
     publish->setInterval(kSelectedRadioPublishMs);
@@ -371,6 +372,10 @@ void MainWindow::chooseBandWorkspace(bool dual, const QString& workspace)
 void MainWindow::swapBands()
 {
     if (!m_radioModel.dualBandsOpen()) { return; }
+    if (m_digiState != DigiState::Off) {
+        statusBar()->showMessage(tr("Turn DIGI off first, then swap the bands."), 5000);
+        return;
+    }
     if (m_radioModel.isRadioTransmitting()) {
         statusBar()->showMessage(tr("The bands can't be swapped while transmitting."), 4000);
         return;

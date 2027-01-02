@@ -330,6 +330,23 @@
       ]
     },
     {
+      "path": "src/gui/FlexBeaconController.cpp",
+      "creates": [
+        "TxController constructor",
+        "capture"
+      ],
+      "calls": [
+        "TxController::Input::abort",
+        "TxController::Input::send",
+        "TxController::Input::start",
+        "TxController::Input::stop"
+      ],
+      "activities": [
+        "Cwx",
+        "Tune"
+      ]
+    },
+    {
       "path": "src/gui/MainWindow.cpp",
       "creates": [
         "TxController constructor",

@@ -71,6 +71,7 @@ public:
     bool receiversHoldSeparateBands() const override;
     bool hasDualBandSwitch() const override { return hasCompanionSub(); }
     void setSteadyRadioDisplay(bool steady) override;
+    QString packetAudioProblem() const override;
     void setDimRadioScreen(bool dim) override;
     void setSliceFrequency(int sliceId, double hz) override;
     void requestSliceTune(int sliceId, const SliceTuneRequest& request) override;

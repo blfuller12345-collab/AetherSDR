@@ -1106,6 +1106,11 @@ bool MainWindow::eventFilter(QObject* obj, QEvent* event)
             showDualBandMenu(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
             return true;
         }
+        if (obj == m_digiLabel
+            && static_cast<QMouseEvent*>(event)->button() != Qt::LeftButton) {
+            showDigiMenu(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
+            return true;
+        }
         activateStatusIndicator(obj);
         return true;
     }
@@ -1126,6 +1131,7 @@ bool MainWindow::isStatusIndicator(const QObject* obj) const
         || obj == m_fdxIndicator || obj == m_bandStackIndicator || obj == m_tgxlContainer
         || obj == m_pgxlContainer || obj == m_kpa500Container || obj == m_txIndicator
         || obj == m_addPanLabel || obj == m_dualBandLabel || obj == m_swapBandLabel
+        || obj == m_digiLabel
         || obj == m_dvkIndicator || obj == m_radioVersionLabel;
 }
 
@@ -1212,6 +1218,10 @@ void MainWindow::activateStatusIndicator(QObject* obj)
     }
     if (obj == m_txIndicator) {
         cancelTransmitFromIndicator();
+        return;
+    }
+    if (obj == m_digiLabel) {
+        toggleDigi();
         return;
     }
     if (obj == m_swapBandLabel) {

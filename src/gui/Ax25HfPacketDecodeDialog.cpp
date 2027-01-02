@@ -2367,6 +2367,62 @@ void Ax25HfPacketDecodeDialog::overrideImpossibleT1ForProfile()
         .arg(m_terminal->recommendedRetryTimeoutMs()));
 }
 
+QString Ax25HfPacketDecodeDialog::startPacket(SliceModel* slice, bool repeat)
+{
+    if (!slice || !m_digi || !m_enableDecode || !m_digiEnable || !m_vhf1200Profile) {
+        return tr("The packet modem isn't available.");
+    }
+    setAttachedSlice(slice);
+    // The widget, as an operator would: its handler keeps the choice and the timing.
+    m_vhf1200Profile->setChecked(true);
+    applyDigiConfigFromUi(false);
+    if (repeat) {
+        if (!m_digi->myAddress().isValid()) {
+            return tr("Type your callsign on the Digipeater tab of Tools > AetherModem first.");
+        }
+        setDigiEnabled(true);
+        if (!m_digi->isEnabled()) {
+            stopPacket();
+            return tr("The digipeater didn't start. Tools > AetherModem shows why.");
+        }
+    } else if (!m_enableDecode->isChecked()) {
+        setDecodeEnabledForAutomation(true, nullptr, {});
+    }
+    if (!m_enableDecode->isChecked()) {
+        stopPacket();
+        return tr("The packet modem didn't start. Tools > AetherModem shows why.");
+    }
+    return {};
+}
+
+void Ax25HfPacketDecodeDialog::stopPacket()
+{
+    if (m_digi && m_digiEnable && (m_digi->isEnabled() || m_digiEnable->isChecked())) {
+        setDigiEnabled(false);
+    }
+    setDecodeEnabledForAutomation(false, nullptr, {});
+}
+
+bool Ax25HfPacketDecodeDialog::packetRunning() const
+{
+    return m_enableDecode && m_enableDecode->isChecked();
+}
+
+bool Ax25HfPacketDecodeDialog::digiBeaconWanted() const
+{
+    return m_digiBeaconEnable && m_digiBeaconEnable->isChecked();
+}
+
+void Ax25HfPacketDecodeDialog::setDigiBeaconWanted(bool on)
+{
+    if (!m_digiBeaconEnable || m_digiBeaconEnable->isChecked() == on) { return; }
+    {
+        const QSignalBlocker blocker(m_digiBeaconEnable);
+        m_digiBeaconEnable->setChecked(on);
+    }
+    applyDigiConfigFromUi(true);
+}
+
 void Ax25HfPacketDecodeDialog::setDecodeEnabled(bool enabled)
 {
     (void)setTxProgram(TxProgram::Receive, enabled);

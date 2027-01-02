@@ -2079,6 +2079,19 @@ void IcomCivBackend::checkModInput()
         wrong << QStringLiteral("%1 is %2, so network digital audio is ignored")
                      .arg(variant, name(m_dataModInput));
     }
+    // Voice on the network input with no computer audio to send: the radio's own
+    // microphone is switched off and nothing takes its place.
+    if (wrong.isEmpty() && !m_dataMode && mod->offersRadioMic && m_pcAudioEnabled && !*m_pcAudioEnabled
+        && m_dataOffModInput == mod->networkOnlyValue) {
+        const QString silent = QStringLiteral(
+            "Your radio's microphone is off: DATA OFF MOD is on %1 and PC Audio is off, so nobody would hear you. "
+            "Set the microphone in Phone/CW to MIC.").arg(name(m_dataOffModInput));
+        if (silent != m_lastModInputWarning) {
+            m_lastModInputWarning = silent;
+            emit configurationWarning(silent);
+        }
+        return;
+    }
     if (wrong.isEmpty()) {
         m_lastModInputWarning.clear();
         return;
@@ -2098,6 +2111,28 @@ void IcomCivBackend::checkModInput()
         m_lastModInputWarning = warning;
         emit configurationWarning(warning);
     }
+}
+
+// Packet goes out in DATA mode, and there the radio listens to DATA MOD alone.
+// On any other input it keys and sends an empty carrier.
+QString IcomCivBackend::packetAudioProblem() const
+{
+    const auto mod = currentModulationProfile();
+    const int input = m_dataModInput;
+    if (!mod || hasDualReceivers() || input < 0 || input == mod->networkOnlyValue) {
+        return {};
+    }
+    const auto nameOf = [&mod](int value) {
+        for (const ModulationInputChoice& choice : mod->choices) {
+            if (choice.value == value) {
+                return QString::fromUtf8(choice.label.data(), static_cast<int>(choice.label.size()));
+            }
+        }
+        return QStringLiteral("unknown");
+    };
+    return QStringLiteral("DATA MOD is on %1, so packets would go out empty. On the radio: MENU > SET > "
+                          "Connectors > MOD Input, set DATA MOD to %2. Leave DATA OFF MOD alone.")
+        .arg(nameOf(input), nameOf(mod->networkOnlyValue));
 }
 
 // The voice input the radio reports, as the P/CW mic source shows it. Every

@@ -156,6 +156,14 @@ public:
     ~Ax25HfPacketDecodeDialog() override;
 
     void setAttachedSlice(SliceModel* slice);
+
+    // The DIGI button: 1200 baud packet on this slice, repeating or only
+    // listening. Returns why it could not start, empty once it runs.
+    QString startPacket(SliceModel* slice, bool repeat);
+    void stopPacket();
+    bool packetRunning() const;
+    bool digiBeaconWanted() const;
+    void setDigiBeaconWanted(bool on);
 #ifdef HAVE_MQTT
     void setMqttClient(MqttClient* mqtt);
 #endif

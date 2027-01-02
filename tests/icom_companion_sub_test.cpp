@@ -38,6 +38,14 @@ struct IcomStreamTestAccess {
     }
 };
 struct IcomCivBackendTestAccess {
+    static void modInputs(IcomCivBackend& b, int voice, int data, bool dataMode, std::optional<bool> pcAudio)
+    {
+        b.m_dataOffModInput = voice;
+        b.m_dataModInput = data;
+        b.m_dataMode = dataMode;
+        b.m_pcAudioEnabled = pcAudio;
+        b.checkModInput();
+    }
     static void prepare(IcomCivBackend& b, std::function<void(std::span<const std::uint8_t>)> sink)
     {
         b.m_session = std::make_unique<IcomSession>();
@@ -788,6 +796,31 @@ void testThroughRadioModel()
     check(app.slices().size() == 2 && app.panadapters().size() == 2, "with both again");
 }
 
+// Packet needs DATA MOD on LAN, the radio's own microphone DATA OFF MOD on MIC.
+void testAudioInputs()
+{
+    constexpr int kMic = 0;
+    constexpr int kLan = 5;
+    Rig r;
+    Access::modInputs(r.backend, kMic, kLan, false, false);
+    check(r.backend.packetAudioProblem().isEmpty() && r.warnings.empty(), "MIC for voice and LAN for data is right");
+    Access::modInputs(r.backend, kMic, kMic, true, false);
+    const QString why = r.backend.packetAudioProblem();
+    check(why.contains(QLatin1String("DATA MOD is on MIC")) && why.contains(QLatin1String("to LAN")),
+          "DATA MOD on MIC: packets would be empty, and it says so");
+    r.warnings.clear();
+    Access::modInputs(r.backend, kLan, kLan, false, false);
+    check(r.warnings.size() == 1 && r.warnings.front().contains(QLatin1String("microphone is off")),
+          "voice on LAN without PC Audio: the microphone is off, and it says so");
+    Access::modInputs(r.backend, kLan, kLan, false, false);
+    check(r.warnings.size() == 1, "once, not at every poll");
+    r.warnings.clear();
+    Access::modInputs(r.backend, kLan, kLan, false, true);
+    check(r.warnings.empty(), "with PC Audio on the computer's sound is meant");
+    Access::modInputs(r.backend, kLan, kLan, true, false);
+    check(r.warnings.empty(), "nor while on packet");
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -810,6 +843,7 @@ int main(int argc, char** argv)
     testTransmitBand();
     testSilence();
     testAudio();
+    testAudioInputs();
     testThroughRadioModel();
     std::printf("%d failure(s)\n", failures);
     return failures != 0;

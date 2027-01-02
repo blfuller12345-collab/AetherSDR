@@ -642,6 +642,31 @@ private:
     void chooseBandWorkspace(bool dual, const QString& workspace);
     void showDualBandMenu(const QPoint& globalPos);
     void swapBands();
+    // IC-9700 DIGI button: APRS on 144.390 and back (MainWindow_Digi.cpp).
+    enum class DigiState { Off, Starting, On };
+    struct DigiReturn {
+        double mhz{0.0};
+        QString mode;
+        QString offsetDir;
+        QString toneMode;
+        bool squelchOn{false};
+        int squelchLevel{0};
+    };
+    void wireDigi();
+    void syncDigi();
+    void toggleDigi();
+    void startDigi();
+    void finishDigiStart(quint64 token, int waitedMs);
+    void stopDigi(bool goBack);
+    void returnFromDigi(quint64 token, int triesLeft);
+    void showDigiMenu(const QPoint& globalPos);
+    QLabel* m_digiLabel{nullptr};
+    DigiState m_digiState{DigiState::Off};
+    DigiReturn m_digiBack;
+    QPointer<SliceModel> m_digiSlice;
+    QObject* m_digiLinks{nullptr};
+    quint64 m_digiToken{0};
+    bool m_digiRepeats{true};
     QLabel* m_dualBandLabel{nullptr};
     QLabel* m_swapBandLabel{nullptr};   // beside DUAL, while both bands are open
     QString m_dualBandWorkspaceSeen;

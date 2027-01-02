@@ -10236,6 +10236,11 @@ bool RadioModel::hasDualBandSwitch() const
     return isConnected() && m_backend && m_backend->hasDualBandSwitch();
 }
 
+QString RadioModel::packetAudioProblem() const
+{
+    return m_backend ? m_backend->packetAudioProblem() : QString();
+}
+
 void RadioModel::setDimRadioScreen(bool dim)
 {
     if (m_backend) { m_backend->setDimRadioScreen(dim); }

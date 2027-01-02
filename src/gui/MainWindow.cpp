@@ -6378,6 +6378,20 @@ void MainWindow::buildUI()
         hbox->addSpacing(8);
         hbox->addWidget(m_swapBandLabel);
         m_swapBandLabel->hide();
+
+        m_digiLabel = new QLabel(QStringLiteral("DIGI"));
+        m_digiLabel->setObjectName("digiButton");
+        m_digiLabel->setStyleSheet(greyIndLg);
+        m_digiLabel->setCursor(Qt::PointingHandCursor);
+        m_digiLabel->setAccessibleName(tr("APRS digipeater"));
+        m_digiLabel->setToolTip(tr("APRS digipeater on 144.390. Click again to go back where you were.\n"
+                                   "Amber: the radio transmits by itself. Right-click for listening only."));
+        markTxKeying(m_digiLabel);
+        m_digiLabel->installEventFilter(this);
+        keyboardOperable(m_digiLabel, true);
+        hbox->addSpacing(8);
+        hbox->addWidget(m_digiLabel);
+        m_digiLabel->hide();
     }
 
     hbox->addSpacing(8);
@@ -9507,7 +9521,9 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
         updateRC28Leds();
 #endif
     if (sliceId != prevId && m_ax25HfPacketDecodeDialog)
-        m_ax25HfPacketDecodeDialog->setAttachedSlice(s);
+        // DIGI keeps the modem on the 2m slice, whichever flag is clicked.
+        m_ax25HfPacketDecodeDialog->setAttachedSlice(
+            m_digiState == DigiState::On && m_digiSlice ? m_digiSlice.data() : s);
 #ifdef HAVE_WEBSOCKETS
     if (sliceId != prevId && m_freedvReporterDialog)
         m_freedvReporterDialog->setActiveSlice(s);

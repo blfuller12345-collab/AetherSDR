@@ -1762,6 +1762,7 @@ set(GUI_SOURCES
     src/gui/MainWindow_Spots.cpp
     src/gui/MainWindow_LastSession.cpp
     src/gui/MainWindow_RadioSetup.cpp
+    src/gui/MainWindow_Digi.cpp
     src/gui/RadioSetupMemory.cpp
     src/gui/MainWindow_Rad2Profiles.cpp
     src/gui/MainWindow_NightBlank.cpp
