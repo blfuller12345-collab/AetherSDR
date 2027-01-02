@@ -675,6 +675,8 @@ private:
     void publishDigiHeard(const QString& line);
     void takeDigiPermit(const QByteArray& payload);
     void checkDigiHold();
+    void lowerDigiPower();
+    void restoreDigiPower();
     bool digiMayTransmit() const;
     void finishDigiStart(quint64 token, int waitedMs);
     void stopDigi(bool goBack);
@@ -690,6 +692,7 @@ private:
     DigiWeather m_digiWeather;
     QTimer* m_digiWeatherTimer{nullptr};
     QTimer* m_digiHoldTimer{nullptr};
+    int m_digiPowerBack{-1};           // 2m power before DIGI, until it is back
     QElapsedTimer m_digiPermitAge;     // invalid: SOS never said anything
     QString m_digiPermit;              // "ok", or why packets must not be sent
     bool m_digiHeld{false};            // on and listening, transmitting nothing

@@ -9,6 +9,7 @@
 #include "core/MqttSettings.h"
 #include "models/AprsDigipeaterModel.h"
 #include "models/SliceModel.h"
+#include "models/TransmitModel.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -40,6 +41,9 @@ constexpr int kFirstWeatherMs = 20 * 1000;
 constexpr int kWeatherEveryMs = 10 * 60 * 1000;
 constexpr qint64 kWeatherTooOldMs = 5 * 60 * 1000;   // SOS sends one every minute
 constexpr int kHoldCheckMs = 2000;
+constexpr int kDigiPowerPercent = 50;                // 50 W: the IC-9700 makes 100 W on 2m
+constexpr int kBandSettleMs = 4000;                  // the new band's own power has been read by then
+constexpr auto kPowerBackKey = "Ic9700DigiPowerBack";
 constexpr qint64 kPermitSilentMs = 60 * 1000;        // SOS repeats it every 5 seconds
 
 bool on2m(const SliceModel& slice)
@@ -81,6 +85,14 @@ void MainWindow::wireDigi()
             if (SliceModel* slice = digiTxSlice()) { unlockDigi(slice); }
         });
     });
+    // Also finds what a closed or crashed program left behind, and waits until
+    // the radio is on 2m: each band of the IC-9700 has its own power.
+    bool known = false;
+    const int left = AppSettings::instance().value(kPowerBackKey, "-1").toString().toInt(&known);
+    m_digiPowerBack = known ? left : -1;
+    auto* powerTimer = new QTimer(this);
+    connect(powerTimer, &QTimer::timeout, this, &MainWindow::restoreDigiPower);
+    powerTimer->start(kHoldCheckMs);
     m_digiHoldTimer = new QTimer(this);
     connect(m_digiHoldTimer, &QTimer::timeout, this, &MainWindow::checkDigiHold);
     m_digiWeatherTimer = new QTimer(this);
@@ -198,7 +210,7 @@ void MainWindow::waitForDigiBand(quint64 token, int waitedMs)
 {
     if (token != m_digiToken || m_digiState != DigiState::Starting) { return; }
     SliceModel* slice = digiTxSlice();
-    if (slice && on2m(*slice) && waitedMs >= kSettleMs) {
+    if (slice && on2m(*slice) && waitedMs >= kBandSettleMs) {
         if (!m_digiSlice) {
             m_digiSlice = slice;
             m_digiBack = {slice->frequency(), slice->mode(), slice->repeaterOffsetDir(), slice->fmToneMode(),
@@ -235,11 +247,40 @@ void MainWindow::tuneDigi()
     if (slice->fmToneMode() != QLatin1String("off")) { slice->setFmToneMode(QStringLiteral("off")); }
     if (slice->xitOn()) { slice->setXit(false, 0); }
     if (slice->ritOn()) { slice->setRit(false, 0); }
+    lowerDigiPower();
     slice->setFrequency(kAprsMhz);
     slice->setMode(QStringLiteral("DFM"));
     slice->setSquelch(false, slice->squelchLevel());
     const quint64 token = ++m_digiToken;
     QTimer::singleShot(kSettleMs, this, [this, token] { finishDigiStart(token, kSettleMs); });
+}
+
+void MainWindow::lowerDigiPower()
+{
+    if (!m_digiRepeats) { return; }
+    TransmitModel& tx = m_radioModel.transmitModel();
+    if (m_digiPowerBack < 0) {   // else the power from before is still to be put back
+        m_digiPowerBack = tx.rfPower();
+        auto& settings = AppSettings::instance();
+        settings.setValue(kPowerBackKey, QString::number(m_digiPowerBack));
+        settings.save();
+    }
+    tx.setRfPower(kDigiPowerPercent);
+}
+
+void MainWindow::restoreDigiPower()
+{
+    if (m_digiPowerBack < 0 || m_digiState != DigiState::Off || !m_radioModel.isConnected()
+        || !m_radioModel.hasDualBandSwitch() || m_radioModel.isRadioTransmitting()) { return; }
+    const SliceModel* slice = digiTxSlice();
+    TransmitModel& tx = m_radioModel.transmitModel();
+    if (!slice || !on2m(*slice) || !tx.haveTransmitStatus()) { return; }
+    const int back = m_digiPowerBack;
+    m_digiPowerBack = -1;
+    auto& settings = AppSettings::instance();
+    settings.setValue(kPowerBackKey, "-1");
+    settings.save();
+    tx.setRfPower(back);
 }
 
 // Locks 144.390 here and on the radio's own knob. The radio has one lock for
@@ -380,6 +421,7 @@ void MainWindow::returnFromDigi(quint64 token, int triesLeft)
         statusBar()->showMessage(tr("DIGI is off, but the radio still transmits. Click TX to stop it."), 20000);
         return;
     }
+    restoreDigiPower();   // before the band changes
     if (m_digiBack.otherBand) {
         // 2m must not stay in DATA mode: the radio's own microphone is off there.
         slice->setMode(QStringLiteral("FM"));
