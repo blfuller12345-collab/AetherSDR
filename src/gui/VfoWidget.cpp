@@ -443,6 +443,24 @@ static const QString kMeterOptBtn =
     "QPushButton:checked { background: #0070c0; color: #ffffff; border: 1px solid #0090e0; }"
     "QPushButton:hover { border: 1px solid #0090e0; }";
 
+using NoiseFilter = RadioCapabilities::RadioNoiseFilterControl::Filter;
+
+static QString noiseFilterAvailability(NoiseFilter filter)
+{
+    switch (filter) {
+    case NoiseFilter::Nrl:
+    case NoiseFilter::Anfl:
+        return VfoWidget::tr("Available on all Flex Radios.");
+    case NoiseFilter::Anft:
+        return VfoWidget::tr("Available on all Flex Radios with SmartSDR+.");
+    case NoiseFilter::Nrs:
+    case NoiseFilter::Rnn:
+    case NoiseFilter::Nrf:
+        return VfoWidget::tr("Available on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.");
+    }
+    return {};
+}
+
 static bool likelyTxAntennaFallbackToken(const QString& token)
 {
     const QString upper = token.toUpper();
@@ -922,6 +940,9 @@ void VfoWidget::buildUI()
     m_duplexBadge->setFixedHeight(20);
     m_duplexBadge->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_duplexBadge->setCursor(Qt::PointingHandCursor);
+    // A filled badge with light text needs the darker warning color that the
+    // rest of the flag, text on a dark ground, must not use (#6765).
+    AetherSDR::theme::setContainer(m_duplexBadge, QStringLiteral("spectrum/vfo/duplexBadge"));
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_duplexBadge,
         "QPushButton { background: {{color.accent.warning}}; color: {{color.background.0}}; "
         "border: none; border-radius: 2px; font-size: 11px; font-weight: bold; "
@@ -1092,7 +1113,11 @@ void VfoWidget::buildUI()
     QFont labelFont;
     labelFont.setPixelSize(26);
     labelFont.setBold(true);
-    m_freqStackBaseWidth = QFontMetrics(labelFont).horizontalAdvance("0000.000.000") + 8;
+    // Capped at what the row leaves beside the tuning bar (47 px) or the duplex
+    // badge, so a wide default font cannot push the readout off the flag.
+    constexpr int kMaxBaseWidth = WIDGET_W - 63;
+    m_freqStackBaseWidth = std::min(
+        QFontMetrics(labelFont).horizontalAdvance("0000.000.000") + 8, kMaxBaseWidth);
     freqEdit->setHintText("MHz (e.g. 14.225)");
     m_freqEdit->installEventFilter(this);
     m_freqStack->addWidget(m_freqEdit);
@@ -1150,7 +1175,7 @@ void VfoWidget::buildUI()
         m_freqStack->setCurrentIndex(0);
     });
 
-    // ── Frequency row: [RADE badge] [DUP badge] [stretch] [tuning bar] [frequency] ──
+    // ── Frequency row: [RADE badge] [DUP badge] [ST badge] [stretch] [tuning bar] [frequency] ──
     {
         auto* freqRow = new QHBoxLayout;
         freqRow->setContentsMargins(0, 0, 0, 0);
@@ -1167,6 +1192,13 @@ void VfoWidget::buildUI()
         // Left of the readout it describes, in space the row leaves empty;
         // in the header it squeezed the antenna and filter labels (#7702).
         freqRow->addWidget(m_duplexBadge, 0, Qt::AlignVCenter);
+        // C-QUAM stereo badge: shown while Stereo is on, lit on pilot lock.
+        m_cquamStatusLabel = new QLabel(QStringLiteral("ST"));
+        m_cquamStatusLabel->setFixedHeight(16);
+        m_cquamStatusLabel->setAccessibleName(QStringLiteral("AM stereo pilot"));
+        m_cquamStatusLabel->hide();
+        freqRow->addWidget(m_cquamStatusLabel);
+        updateCquamBadge();
         freqRow->addStretch(1);
         // Tuning indicator (#1494), left of the readout; blank until fed.
         m_tuningBar = new TuningIndicatorBar(this);
@@ -1686,6 +1718,26 @@ void VfoWidget::buildTabContent()
         m_sqlValueLbl->setFixedWidth(20);
         m_sqlValueLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         sqlRow->addWidget(m_sqlValueLbl);
+        m_cquamBtn = new QPushButton(QStringLiteral("Stereo"));
+        m_cquamBtn->setAccessibleName(QStringLiteral("C-QUAM AM stereo"));
+        m_cquamBtn->setToolTip(tr("Decode C-QUAM AM stereo (AM and SAM modes)"));
+        m_cquamBtn->setCheckable(true);
+        m_cquamBtn->setFixedHeight(20);
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_cquamBtn, kDspToggle + kDisabledBtn);
+        m_cquamBtn->hide();
+        connect(m_cquamBtn, &QPushButton::toggled, this, [this](bool on) {
+            if (!m_slice) {
+                return;
+            }
+            emit cquamToggled(on, m_slice->sliceId());
+            // A refused start leaves the slice state unchanged (no signal), so
+            // reflect the real state rather than leaving the button lit.
+            if (m_slice && m_cquamBtn->isChecked() != m_slice->cquamEnabled()) {
+                QSignalBlocker sb(m_cquamBtn);
+                m_cquamBtn->setChecked(m_slice->cquamEnabled());
+            }
+        });
+        sqlRow->addWidget(m_cquamBtn);
         vb->addLayout(sqlRow);
 
         // AGC-T row: mode combo + threshold slider
@@ -2271,6 +2323,9 @@ void VfoWidget::buildTabContent()
         m_nrfBtn->setToolTip("Spectral subtraction filter \u2014 computes speech/noise probability per frequency bin to remove steady noise.");
         m_anflBtn->setToolTip("Leaky LMS notch filter \u2014 removes steady tones such as power-line hum or carriers.");
         m_anftBtn->setToolTip("FFT-based notch filter \u2014 removes up to five persistent tones from transformers or power supplies.");
+        for (const auto& [button, filter] : noiseFilterButtons()) {
+            button->setToolTip(button->toolTip() + QLatin1Char('\n') + noiseFilterAvailability(filter));
+        }
         m_mnBtn->setToolTip("Manual notch \u2014 the radio's own single notch. The level slider moves it "
                             "across the passband; it is a POSITION, not a depth.");
 
@@ -3661,8 +3716,33 @@ void VfoWidget::setCwAutotuneLicensed(bool licensed)
     if (m_slice) rebuildFilterButtons();
 }
 
+QList<std::pair<QPushButton*, NoiseFilter>> VfoWidget::noiseFilterButtons() const
+{
+    return {{m_nrlBtn, NoiseFilter::Nrl}, {m_nrsBtn, NoiseFilter::Nrs}, {m_rnnBtn, NoiseFilter::Rnn},
+            {m_nrfBtn, NoiseFilter::Nrf}, {m_anflBtn, NoiseFilter::Anfl}, {m_anftBtn, NoiseFilter::Anft}};
+}
+
+bool VfoWidget::noiseFilterOn(NoiseFilter filter) const
+{
+    if (!m_slice) {
+        return false;
+    }
+    switch (filter) {
+    case NoiseFilter::Nrl:  return m_slice->nrlOn();
+    case NoiseFilter::Nrs:  return m_slice->nrsOn();
+    case NoiseFilter::Rnn:  return m_slice->rnnOn();
+    case NoiseFilter::Nrf:  return m_slice->nrfOn();
+    case NoiseFilter::Anfl: return m_slice->anflOn();
+    case NoiseFilter::Anft: return m_slice->anftOn();
+    }
+    return false;
+}
+
 // Single source of truth for the extended firmware DSP filters' visibility
-// (NRS/RNN/NRF, 8000-series). Hidden on FM-family RF modes
+// (NRS/RNN/NRF, 8000-series). A Flex without them (6000-series) keeps the
+// buttons, dimmed by the availability registry with the reason; without a
+// connected radio that declares its noise filters they are hidden. Hidden on
+// FM-family RF modes
 // (FM/NFM/DFM/DSTR); RNN is
 // additionally hidden on CW/CWL. Called from setSlice(), syncFromSlice(), and
 // setHasExtendedDsp() so those three paths can no longer drift (they had
@@ -3673,9 +3753,11 @@ void VfoWidget::updateExtendedDspVisibility()
     const QString mode = m_slice->mode();
     const bool isFm = isFmRfMode(mode);
     const bool isCw = isCwMode(mode);
-    m_nrsBtn->setVisible(!isFm && m_hasExtendedDsp);
-    m_rnnBtn->setVisible(!isCw && !isFm && m_hasExtendedDsp);
-    m_nrfBtn->setVisible(!isFm && m_hasExtendedDsp);
+    const bool shown = m_hasExtendedDsp || (m_radioModel && m_radioModel->isConnected()
+        && m_radioModel->backendCapabilities().radioNoiseFilterControl);
+    m_nrsBtn->setVisible(!isFm && shown);
+    m_rnnBtn->setVisible(!isCw && !isFm && shown);
+    m_nrfBtn->setVisible(!isFm && shown);
 }
 
 // The one owner of the radio-side DSP buttons' visibility. Each button is its
@@ -5225,6 +5307,26 @@ void VfoWidget::setSlice(SliceModel* slice)
             this, [this](bool) {
         syncSqlVisuals();
     });
+    // A KiwiSDR coming or going changes whether Stereo can run.
+    connect(m_slice, &SliceModel::externalReceiveReplacementChanged, this, [this](bool) {
+        refreshCquamAvailability();
+    });
+    connect(m_slice, &SliceModel::cquamEnabledChanged, this, [this](bool on) {
+        QSignalBlocker sb(m_cquamBtn);
+        m_cquamBtn->setChecked(on);
+        updateCquamBadge();
+    });
+    connect(m_slice, &SliceModel::cquamPilotLockedChanged, this, [this](bool) {
+        updateCquamBadge();
+    });
+    {
+        QSignalBlocker sb(m_cquamBtn);
+        m_cquamBtn->setChecked(m_slice->cquamEnabled());
+        m_cquamBtn->setVisible(m_slice->mode() == QStringLiteral("AM")
+                               || m_slice->mode() == QStringLiteral("SAM"));
+    }
+    updateCquamBadge();
+    refreshCquamAvailability();
     // Mode
     connect(m_slice, &SliceModel::modeChanged, this, [this](const QString& mode) {
         updateAgcSliderFromSlice();
@@ -5269,6 +5371,7 @@ void VfoWidget::setSlice(SliceModel* slice)
             m_slice && m_slice->externalReceiveReplacementActive());
         m_sqlBtn->setEnabled(!sqlDisabled);
         m_sqlSlider->setEnabled(!sqlDisabled);
+        m_cquamBtn->setVisible(mode == QStringLiteral("AM") || mode == QStringLiteral("SAM"));
         if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
         if (sqlDisabled && m_slice) {
             m_slice->setSquelchEchoIsManual(false);
@@ -5425,6 +5528,7 @@ void VfoWidget::setSlice(SliceModel* slice)
             QSignalBlocker sb(btn);
             btn->setChecked(on);
             m_updatingFromModel = false;
+            if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
             updateDspTabAccent();
         });
     };
@@ -5441,6 +5545,7 @@ void VfoWidget::setSlice(SliceModel* slice)
             m_updatingFromModel = false;
             if (on) pushDspLevelTarget(tag);
             else    popDspLevelTarget(tag);
+            if (m_filterAvailability) { m_filterAvailability->refreshEngaged(); }
             updateDspTabAccent();
         });
     };
@@ -5691,6 +5796,11 @@ void VfoWidget::updateDuplexBadge()
         && m_radioModel->backendCapabilities().vfoWideRepeaterDuplex.has_value()
         && !isFmRfMode(m_slice->mode())
         && (dir == QLatin1String("up") || dir == QLatin1String("down"));
+    // The frequency row holds the badge or the tuning bar, not both: together
+    // they push the readout off the flag. The badge is the transmit warning.
+    if (m_tuningBar) {
+        m_tuningBar->setSuppressed(show);
+    }
     if (!show) {
         m_duplexBadge->hide();
         return;
@@ -6032,6 +6142,14 @@ void VfoWidget::updateFreqLabel()
             updateCollapsedFrequencyLabel();
         }
         return;
+    }
+
+    // An open entry box follows the slice until the operator starts editing,
+    // so Enter on an untouched box cannot tune back to the old frequency.
+    if (m_freqStack->currentIndex() == 1 && !m_freqEdit->isModified()
+        && m_freqEdit->selectedText() == m_freqEdit->text()) {
+        m_freqEdit->setText(QString::number(m_slice->frequency(), 'f', 6));
+        m_freqEdit->selectAll();
     }
 
     long long hz = static_cast<long long>(std::round(m_slice->frequency() * 1e6));
@@ -7370,6 +7488,12 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         ? m_radioModel->backendCapabilities().squelchGateModes : QStringList{};
     if (m_radioModel) {
         m_filterAvailability = new ControlAvailabilityRegistry(*m_radioModel, this);
+        m_filterAvailability->registerRestriction(m_panSlider,
+            tr("Left/right balance is unavailable because this receiver supplies mono audio."),
+            [this](bool, const RadioCapabilities& caps) {
+                return !caps.sliceAudioControl || caps.sliceAudioControl->supports(SliceAudioRequest::Field::Pan)
+                    || (m_slice && m_slice->externalReceiveReplacementActive());
+            });
         m_filterAvailability->registerRestriction(m_txAntBtn,
             tr("This radio is receive-only; no transmit antenna is available"),
             txAntennaFieldAvailable);
@@ -7380,6 +7504,13 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                     && !m_kiwiSdrManager->virtualAntennaTokens().isEmpty();
                 return rxAntennaFieldAvailable(connected, caps, m_slice, virtualAntennas,
                     m_radioModel && m_radioModel->hasStationAntennas());
+            });
+        // C-QUAM decodes DAX IQ, or the IQ of a KiwiSDR serving the slice.
+        m_filterAvailability->registerRestriction(m_cquamBtn,
+            tr("AM stereo needs DAX IQ, which this radio does not provide, or a KiwiSDR receive antenna"),
+            [this](bool connected, const RadioCapabilities& caps) {
+                return !connected || caps.hasDaxStreams
+                    || (m_slice && m_slice->externalReceiveReplacementActive());
             });
         using Feature = ReceiveDspControl::Feature;
         const auto signalAvailable = [this](bool connected, const RadioCapabilities& caps, Feature feature) {
@@ -7397,6 +7528,34 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_nrBtn, Feature::Nr);
         registerSignalControl(m_anfBtn, Feature::Anf);
         registerSignalControl(m_mnBtn, Feature::ManualNotch);
+        const auto noiseFilterReason = [this](NoiseFilter filter, const QString& name,
+                                               const RadioCapabilities& caps) {
+            const QString reason = m_radioModel
+                ? m_radioModel->radioNoiseFilterUnavailableReason(filter, &caps) : QString();
+            return reason.isEmpty() ? QString()
+                : QStringLiteral("%1 — %2.\n%3").arg(name, reason, noiseFilterAvailability(filter));
+        };
+        for (const auto& [button, filter] : noiseFilterButtons()) {
+            const QString name = button->text();
+            m_filterAvailability->registerRestriction(button,
+                tr("This filter is unavailable for the current radio"),
+                [this, noiseFilterReason, filter, name](bool, const RadioCapabilities& caps) {
+                    // One that is already on can still be turned off.
+                    return noiseFilterOn(filter) || noiseFilterReason(filter, name, caps).isEmpty();
+                },
+                [noiseFilterReason, filter, name](const RadioCapabilities& caps) {
+                    return noiseFilterReason(filter, name, caps);
+                });
+        }
+        const auto noiseLevelReason = [this, noiseFilterReason](const RadioCapabilities& caps) {
+            switch (m_dspLevelTarget) {
+            case LvlNrl: return noiseFilterReason(NoiseFilter::Nrl, m_nrlBtn->text(), caps);
+            case LvlNrs: return noiseFilterReason(NoiseFilter::Nrs, m_nrsBtn->text(), caps);
+            case LvlNrf: return noiseFilterReason(NoiseFilter::Nrf, m_nrfBtn->text(), caps);
+            case LvlAnfl: return noiseFilterReason(NoiseFilter::Anfl, m_anflBtn->text(), caps);
+            default: return QString();
+            }
+        };
         // APF follows the control actions' rule: the radio's peaking filter and
         // a CW slice, then any declared record.
         const auto apfAvailable = [this](bool connected, const RadioCapabilities& caps) {
@@ -7409,8 +7568,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
         registerSignalControl(m_nbFillCombo, Feature::Nb);
         m_filterAvailability->registerRestriction(m_dspLevelSlider,
             tr("This DSP level is unavailable for the current radio or receive mode"),
-            [this, signalAvailable](bool connected, const RadioCapabilities& caps) {
+            [this, signalAvailable, noiseLevelReason](bool connected, const RadioCapabilities& caps) {
                 if (connected && caps.dspParameters && m_dspLevelTarget == LvlNrf) { return false; }
+                if (!noiseLevelReason(caps).isEmpty()) { return false; }
                 if (!connected || !caps.receiveDspControl) { return true; }
                 switch (m_dspLevelTarget) {
                 case LvlNB: return signalAvailable(connected, caps, Feature::Nb);
@@ -7419,9 +7579,9 @@ void VfoWidget::setRadioModel(RadioModel* radioModel)
                 case LvlMn: return signalAvailable(connected, caps, Feature::ManualNotch);
                 default: return true; // Client-chain targets have their own availability rules.
                 }
-            }, [this](const RadioCapabilities& caps) {
+            }, [this, noiseLevelReason](const RadioCapabilities& caps) {
                 if (!caps.dspParameters || m_dspLevelTarget != LvlNrf) {
-                    return QString();
+                    return noiseLevelReason(caps);
                 }
                 // Point to the editor only while its launcher is enabled;
                 // otherwise give the launcher's reason.
@@ -8003,6 +8163,32 @@ void VfoWidget::reparentFlagSatellites(QWidget* newParent)
         sat->raise();
     }
     syncShadowGeometry();
+}
+
+void VfoWidget::refreshCquamAvailability()
+{
+    if (m_filterAvailability && m_radioModel && m_radioModel->isConnected()) {
+        m_filterAvailability->refreshWithCapabilities(m_radioModel->backendCapabilities());
+    }
+}
+
+void VfoWidget::updateCquamBadge()
+{
+    if (!m_cquamStatusLabel) {
+        return;
+    }
+    const bool on = m_slice && m_slice->cquamEnabled();
+    const bool locked = on && m_slice->cquamPilotLocked();
+    m_cquamStatusLabel->setVisible(on);
+    const QString status = locked ? tr("AM stereo: pilot locked")
+                                  : tr("AM stereo: no pilot, playing mono");
+    m_cquamStatusLabel->setToolTip(status);
+    m_cquamStatusLabel->setAccessibleDescription(status);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_cquamStatusLabel,
+        locked ? "QLabel { color: {{color.accent}}; font-size: 10px; font-weight: bold;"
+                 " background: transparent; border: none; padding: 0; margin: 0; }"
+               : "QLabel { color: {{color.text.disabled}}; font-size: 10px; font-weight: bold;"
+                 " background: transparent; border: none; padding: 0; margin: 0; }");
 }
 
 } // namespace AetherSDR

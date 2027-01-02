@@ -3,13 +3,16 @@
 
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <map>
+#include <utility>
 
 #include <QElapsedTimer>
 #include <QLoggingCategory>
 #include <QNetworkDatagram>
 #include <QUdpSocket>
+#include <QVariant>
 #include <QtEndian>
 
 namespace AetherSDR {
@@ -29,6 +32,19 @@ inline float beFloat(const char* p) {
     return std::bit_cast<float>(qFromBigEndian<quint32>(bits));
 }
 
+inline float finiteOrZero(float f) { return std::isfinite(f) ? f : 0.0f; }
+
+// The adaptive default on Windows holds about a third of a second of this stream. A main
+// thread held up for longer than that would lose packets, each a gap the modem has to ride
+// out. The kernel can grant less; see PanadapterStream::applyReceiveBufferSize().
+constexpr int kReceiveBufferBytes = 1024 * 1024;
+// The count has 4 bits. Up to this many missing packets are a gap; more is a packet that
+// came late or twice.
+constexpr int kMaxGapPackets = 12;
+// After a pause this long, we transmitted or the slice left the mode, and the count says
+// nothing about what is missing.
+constexpr int kRxPauseMs = 500;
+
 // Append one big-endian float32.
 inline void putBeFloat(char* p, float f) {
     const quint32 bits = qToBigEndian<quint32>(std::bit_cast<quint32>(f));
@@ -44,7 +60,8 @@ inline void putBeU32(char* p, quint32 v) {
 
 struct FlexWaveformStream::Private {
     QUdpSocket* socket = nullptr;
-    quint16 port = 0;
+    quint16 port = 0;             // non-zero while open
+    PacketSink testSink;
     quint32 rxStreamId = 0;
     quint32 txStreamId = 0;
     QHostAddress radioAddr;
@@ -60,6 +77,8 @@ struct FlexWaveformStream::Private {
     bool announcedLive = false;
 
     int lastCount = -1;           // §7.1 E3, per-stream 4-bit rolling
+    QElapsedTimer rxClock;        // since the last receive packet
+    bool sendFailing = false;     // a run of failed sends is logged once
     Stats stats;
 
     std::vector<std::complex<float>> block;   // reused, not reallocated
@@ -68,6 +87,7 @@ struct FlexWaveformStream::Private {
         sawFirstPacket = false;
         announcedLive = false;
         lastCount = -1;
+        sendFailing = false;
         settleClock.invalidate();
     }
 };
@@ -87,7 +107,8 @@ FlexWaveformStream::~FlexWaveformStream() {
 }
 
 quint16 FlexWaveformStream::open(quint16 preferredPort) {
-    if (d->socket) return d->port;
+    if (isOpen()) return d->port;
+    if (d->testSink) return d->port = preferredPort;
 
     d->socket = new QUdpSocket(this);
     // AnyIPv4, not Any: the radio addresses us by the v4 address it saw the TCP
@@ -101,6 +122,7 @@ quint16 FlexWaveformStream::open(quint16 preferredPort) {
         d->socket = nullptr;
         return 0;
     }
+    d->socket->setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, kReceiveBufferBytes);
     d->port = d->socket->localPort();
     connect(d->socket, &QUdpSocket::readyRead,
             this, &FlexWaveformStream::readPending);
@@ -109,17 +131,18 @@ quint16 FlexWaveformStream::open(quint16 preferredPort) {
 }
 
 void FlexWaveformStream::close() {
-    if (!d->socket) return;
-    d->socket->close();
-    delete d->socket;
+    if (!isOpen()) return;
+    delete d->socket;  // closes it
     d->socket = nullptr;
     d->port = 0;
     d->resetStreamState();
     qCDebug(lcFlexWaveformRx) << "closed";
 }
 
-bool FlexWaveformStream::isOpen() const { return d->socket != nullptr; }
+bool FlexWaveformStream::isOpen() const { return d->port != 0; }
 quint16 FlexWaveformStream::boundPort() const { return d->port; }
+
+void FlexWaveformStream::setPacketSinkForTest(PacketSink sink) { d->testSink = std::move(sink); }
 
 void FlexWaveformStream::setRxStreamId(quint32 id) {
     if (d->rxStreamId == id) return;
@@ -184,8 +207,9 @@ int FlexWaveformStream::decodeRxPayload(const char* payload, int payloadBytes,
     out.reserve(out.size() + static_cast<size_t>(pairs));
     for (int i = 0; i < pairs; ++i) {
         const char* p = payload + i * 8;
-        const float a = beFloat(p);
-        const float b = beFloat(p + 4);
+        // A value that is not a number would stay in the resampler's filter.
+        const float a = finiteOrZero(beFloat(p));
+        const float b = finiteOrZero(beFloat(p + 4));
         // ─────────────────────────────────────────────────────────────────
         // §7.1 X2 — CONJUGATE. The minus sign is not a typo.
         //
@@ -248,7 +272,7 @@ QByteArray FlexWaveformStream::buildAudioPacket(quint32 streamId, int packetCoun
 }
 
 bool FlexWaveformStream::emitOn(quint32 streamId, std::span<const float> mono) {
-    if (!d->socket || streamId == 0 || d->radioAddr.isNull() || mono.empty()) {
+    if (!isOpen() || streamId == 0 || d->radioAddr.isNull() || mono.empty()) {
         d->stats.emitFailed++;
         return false;
     }
@@ -267,12 +291,22 @@ bool FlexWaveformStream::emitOn(quint32 streamId, std::span<const float> mono) {
     const QByteArray pkt = buildAudioPacket(streamId, count,
                                             static_cast<quint64>(secs.count()),
                                             picos, mono);
+    if (d->testSink) {
+        const bool sent = d->testSink(pkt);
+        ++(sent ? d->stats.emitted : d->stats.emitFailed);
+        return sent;
+    }
     const qint64 sent = d->socket->writeDatagram(pkt, d->radioAddr, kVitaOutPort);
     if (sent != pkt.size()) {
         d->stats.emitFailed++;
-        qCWarning(lcFlexWaveformRx) << "emit short write" << sent << "of" << pkt.size()
-                                    << d->socket->error() << d->socket->errorString();
+        if (!std::exchange(d->sendFailing, true)) {
+            qCWarning(lcFlexWaveformRx) << "emit short write" << sent << "of" << pkt.size()
+                                        << d->socket->error() << d->socket->errorString();
+        }
         return false;
+    }
+    if (std::exchange(d->sendFailing, false)) {
+        qCInfo(lcFlexWaveformRx) << "sending again," << d->stats.emitFailed << "packets lost so far";
     }
     d->stats.emitted++;
     return true;
@@ -289,83 +323,92 @@ bool FlexWaveformStream::emitTxReturn(std::span<const float> mono) {
 }
 
 void FlexWaveformStream::readPending() {
-    if (!d->socket) return;
-
-    while (d->socket->hasPendingDatagrams()) {
+    while (d->socket && d->socket->hasPendingDatagrams()) {
         const QNetworkDatagram dg = d->socket->receiveDatagram();
-        const QByteArray data = dg.data();
-        d->stats.datagrams++;
-
-        if (!d->radioAddr.isNull()
-            && !dg.senderAddress().isEqual(d->radioAddr, QHostAddress::ConvertV4MappedToIPv4)) {
-            d->stats.foreignSender++;
-            continue;
-        }
-
-        VitaHeader hdr;
-        if (!parseHeader(data.constData(), data.size(), hdr)) {
-            d->stats.malformed++;
-            continue;
-        }
-        // §7.1 T1 — the transmit clock. Checked BEFORE the rx filter and never
-        // subject to the X3 settle window: tx_stream_in is PTT-gated (T2), so
-        // discarding its first second would eat the start of every over.
-        if (d->txStreamId != 0 && hdr.streamId == d->txStreamId) {
-            emit txClockPacket(hdr.payloadBytes / 8);
-            continue;
-        }
-
-        if (d->rxStreamId == 0 || hdr.streamId != d->rxStreamId) {
-            // Not ours. Expected in normal operation: the radio will send other
-            // streams here if anything else was ever pointed at this port.
-            d->stats.wrongStream++;
-            continue;
-        }
-
-        // §7.1 X3 — drop the startup burst. The clock starts at the first
-        // packet of the stream, not at bind, because registration and first
-        // flow are seconds apart and a bind-relative window would expire
-        // before the burst even arrived.
-        if (!d->sawFirstPacket) {
-            d->sawFirstPacket = true;
-            d->settleClock.start();
-        }
-        if (d->settleMs > 0 && d->settleClock.elapsed() < d->settleMs) {
-            d->stats.settleDropped++;
-            continue;
-        }
-
-        // §7.1 E3 — per-stream 4-bit rolling count. Tracked because a gap here
-        // is the difference between "the modem is failing" and "the network is
-        // dropping packets", and those have nothing to do with each other.
-        if (d->lastCount >= 0) {
-            const int expected = (d->lastCount + 1) & 0x0F;
-            if (hdr.packetCount != expected) {
-                d->stats.sequenceGaps++;
-                qCDebug(lcFlexWaveformRx) << "sequence gap: expected" << expected
-                                    << "got" << hdr.packetCount;
-            }
-        }
-        d->lastCount = hdr.packetCount;
-
-        d->block.clear();
-        const int n = decodeRxPayload(data.constData() + hdr.payloadOffset,
-                                      hdr.payloadBytes, d->block);
-        if (n <= 0) {
-            d->stats.malformed++;
-            continue;
-        }
-
-        d->stats.accepted++;
-        d->stats.samples += static_cast<quint64>(n);
-
-        if (!d->announcedLive) {
-            d->announcedLive = true;
-            qCDebug(lcFlexWaveformRx) << "stream live," << n << "samples/packet";
-            emit rxStreamLive();
-        }
-        emit rxPassband(d->block);
+        ingest(dg.data(), dg.senderAddress());
     }
+}
+
+void FlexWaveformStream::ingest(const QByteArray& data, const QHostAddress& sender) {
+    d->stats.datagrams++;
+
+    if (!d->radioAddr.isNull()
+        && !sender.isEqual(d->radioAddr, QHostAddress::ConvertV4MappedToIPv4)) {
+        d->stats.foreignSender++;
+        return;
+    }
+
+    VitaHeader hdr;
+    if (!parseHeader(data.constData(), data.size(), hdr)) {
+        d->stats.malformed++;
+        return;
+    }
+    // §7.1 T1 — the transmit clock. Checked BEFORE the rx filter and never
+    // subject to the X3 settle window: tx_stream_in is PTT-gated (T2), so
+    // discarding its first second would eat the start of every over.
+    if (d->txStreamId != 0 && hdr.streamId == d->txStreamId) {
+        emit txClockPacket(hdr.payloadBytes / 8);
+        return;
+    }
+
+    if (d->rxStreamId == 0 || hdr.streamId != d->rxStreamId) {
+        // Not ours. Expected in normal operation: the radio will send other
+        // streams here if anything else was ever pointed at this port.
+        d->stats.wrongStream++;
+        return;
+    }
+
+    // §7.1 X3 — drop the startup burst. The clock starts at the first
+    // packet of the stream, not at bind, because registration and first
+    // flow are seconds apart and a bind-relative window would expire
+    // before the burst even arrived.
+    if (!d->sawFirstPacket) {
+        d->sawFirstPacket = true;
+        d->settleClock.start();
+    }
+    if (d->settleMs > 0 && d->settleClock.elapsed() < d->settleMs) {
+        d->stats.settleDropped++;
+        return;
+    }
+
+    // §7.1 E3 — per-stream 4-bit rolling count. A receiver keeps time by counting
+    // samples, so a missing packet moves everything after it and costs it its sync, where
+    // the same 5 ms of silence does not.
+    if (d->rxClock.isValid() && d->rxClock.elapsed() >= kRxPauseMs) d->lastCount = -1;
+    d->rxClock.start();
+    int missing = 0;
+    if (d->lastCount >= 0) {
+        missing = (hdr.packetCount - d->lastCount - 1) & 0x0F;
+        if (missing != 0) {
+            d->stats.sequenceGaps++;
+            qCDebug(lcFlexWaveformRx) << "sequence gap: expected" << ((d->lastCount + 1) & 0x0F)
+                                << "got" << hdr.packetCount;
+        }
+        if (missing > kMaxGapPackets) return;
+    }
+
+    d->block.clear();
+    const int n = decodeRxPayload(data.constData() + hdr.payloadOffset,
+                                  hdr.payloadBytes, d->block);
+    if (n <= 0) {
+        d->stats.malformed++;
+        return;
+    }
+
+    d->lastCount = hdr.packetCount;
+    d->stats.accepted++;
+    d->stats.samples += static_cast<quint64>(n);
+
+    if (!d->announcedLive) {
+        d->announcedLive = true;
+        qCDebug(lcFlexWaveformRx) << "stream live," << n << "samples/packet";
+        emit rxStreamLive();
+    }
+    if (missing > 0) {
+        const std::vector<std::complex<float>> silence(static_cast<size_t>(n));
+        for (int i = 0; i < missing; ++i) emit rxPassband(silence);
+    }
+    emit rxPassband(d->block);
 }
 
 FlexWaveformStream::Stats FlexWaveformStream::stats() const { return d->stats; }

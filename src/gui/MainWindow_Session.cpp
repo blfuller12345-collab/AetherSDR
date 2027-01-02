@@ -9,6 +9,7 @@
 #ifdef AETHER_ENABLE_RADE_V2
 #include "core/RadeV2Controller.h"
 #endif
+#include "models/CquamModel.h"
 #include "models/AntennaAnalyzerModel.h"
 
 #include "MeterApplet.h"
@@ -30,7 +31,7 @@
 #include "RadioTabBar.h"
 #include "RfGainRestore.h"
 #include "core/backends/ConnectionSharingPolicy.h"  // in-use share gate (#4448), shared with ConnectionPanel
-#include "core/backends/sim/SimBackend.h"   // demo owns its audio — see wirePanStreamRxAudioSinks
+#include "core/backends/sim/SimBackend.h"
 #include "core/CwSidetoneGenerator.h"
 #include "core/CwTrace.h"
 #include "models/CwDecodeSettings.h"   // rxEnabled() gate for the RX-audio CW feed
@@ -49,6 +50,7 @@
 // is what it exists for.
 #include "core/UlanziDialBackend.h"
 #include "MainWindowHelpers.h"
+#include "StatusBarCompactLabel.h"
 #include "PanadapterApplet.h"
 #include "PanFrameGuard.h"
 #include "PanLayoutShrinkPolicy.h"
@@ -714,21 +716,13 @@ void MainWindow::wireDiscovery()
     connect(&m_radioModel, &RadioModel::backendRebuilt,
             this, &MainWindow::rewirePanStreamAfterBackendSwap);
 
-    // RX audio from in-process demodulating backends (HL2); Flex audio uses
-    // PanadapterStream. Bound to m_radioModel so it survives backend swaps.
-    // The sim also emits audioFrameReady and wireBackendSeam() feeds it to the
-    // engine directly, hence the backendFeedsEngineDirectly() gate (two
-    // different signals, so Qt::UniqueConnection cannot dedupe).
+    // Decide on the model's thread. The audio thread must never inspect
+    // MainWindow or a backend that may have been replaced in the meantime.
     connect(&m_radioModel, &RadioModel::backendAudioFrameReady,
-            m_audio, [this](const PcmFrame& pcm) {
-        if (backendFeedsEngineDirectly()) return;   // demo feeds the engine directly
-        // Playback mute. The Flex path mutes by disconnecting the stream's
-        // pcmFrameReady from feedPcmFrame; against a null PanadapterStream
-        // that disconnect is a silent no-op, so a seam backend would keep
-        // feeding live receive UNDER the playback. Reachable in practice only
-        // now that the recorder captures RX on such a radio at all. (#4537.)
-        if (m_rxMutedForPlayback) return;
-        m_audio->feedPcmFrame(pcm);
+            this, [this](const PcmFrame& frame) {
+        if (m_audio && m_relaySpeakerPlayback) {
+            m_audio->postSpeakerFrame(frame);
+        }
     });
 
     connect(&m_hl2Discovery, &hl2::Hl2Discovery::radioDiscovered,
@@ -1202,6 +1196,8 @@ void MainWindow::wireDiscovery()
 
 void MainWindow::disconnectFromRadioByUser()
 {
+    // Restore the operator's slice mute while the radio can still be told.
+    m_cquam->deactivate();
     m_connPanel->cancelConnectionAttempt();
     beginExplicitRadioChoice();
     m_pendingWanRadio = {};
@@ -1595,6 +1591,16 @@ void MainWindow::wireRadioModel()
                      "when that program disconnects.")
                 : tr("RAD2 is available."), 15000);
         });
+        connect(m_radeV2.get(), &RadeV2Controller::codecFailed, this, [this] {
+            statusBar()->showMessage(
+                tr("RAD2 could not start, so the slice left it. Restart AetherSDR if this happens "
+                   "again."), 15000);
+        });
+        connect(m_radeV2.get(), &RadeV2Controller::transmissionStopped, this, [this] {
+            statusBar()->showMessage(
+                tr("Transmit stopped: RAD2 can't take over a transmission that is already on. "
+                   "Key again to transmit."), 15000);
+        });
         connect(m_radeV2.get(), &RadeV2Controller::overNotClocked, this, [this] {
             statusBar()->showMessage(
                 tr("RAD2 stopped transmitting: the radio isn't asking for audio. Another program "
@@ -1712,6 +1718,10 @@ void MainWindow::wireRadioModel()
     });
     connect(&m_radioModel, &RadioModel::sliceRemoved,
             this, &MainWindow::onSliceRemoved);
+    // Queued: a CAT or TCI server can clear its split while this window is
+    // being torn down.
+    connect(&m_radioModel, &RadioModel::clientSplitsChanged,
+            this, &MainWindow::updateSplitState, Qt::QueuedConnection);
     // A removed TX slice hands a radio-wide span control to the fallback
     // pane (#5750). Queued: the slice may still be in the model's list while
     // sliceRemoved is being delivered.
@@ -1749,6 +1759,8 @@ void MainWindow::wireRadioModel()
             this, &MainWindow::noteBandRecallForPan);
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
             this, &MainWindow::prepareKiwiSdrBandRecallForPan);
+    connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
+            m_cquam.get(), &CquamModel::endForBandRecall);
     // A typed tune waiting for this band write starts its wait here (#7664).
     // If no slice is removed within the grace, the radio did not rebuild it.
     connect(&m_radioModel, &RadioModel::panBandAboutToDispatch,
@@ -2454,7 +2466,7 @@ void MainWindow::wirePanLifecycle()
 
     // ── Mini-pan — a VIEW of the pan the active slice already lives on ───────
     // No dedicated pan, no slice: the applet re-slices this frame down to its
-    // +/-5 or +/-10 kHz window. Gated on the applet being visible so a hidden
+    // +/-3, +/-5 or +/-10 kHz window. Gated on the applet being visible so a hidden
     // tile costs nothing per frame.
     connect(&m_radioModel, &RadioModel::panFeedSpectrumReady, this,
             [this](quint32 streamId, const QVector<float>& bins, qint64) {
@@ -3317,51 +3329,6 @@ void MainWindow::wireCatPorts()
 
 }
 
-// The RX-audio sinks fed by PanadapterStream::pcmFrameReady, listed once so
-// buildUI() and rewirePanStreamAfterBackendSwap() bind the same set (the
-// stream is rebuilt on a family swap, and a missed sink is silence).
-// Not IRadioBackend::ownsRxAudio(), which differs for HL2:
-//   ownsRxAudio()                "audio arrives over the seam": HL2 true, sim true, Flex false
-//   backendFeedsEngineDirectly() "no relay needed":            HL2 false, sim true, Flex false
-// HL2 audio reaches the engine via RadioModel::backendAudioFrameReady, so
-// substituting ownsRxAudio() would silence the HL2.
-bool MainWindow::backendFeedsEngineDirectly()
-{
-    // The demo (RFC #4288 Route A) is the one backend that BOTH vends a
-    // PanadapterStream and emits its own seam audio: SimBackend::onAudioTick →
-    // audioFrameReady carries the real demodulated demo audio, while the stream
-    // still carries the old shim's synthetic scene. Wiring both into
-    // feedAudioData() sums two independent streams at the sink — audible as
-    // wobble plus distortion, and recognisably "the waterfall you can hear".
-    // Backends with no PanadapterStream at all (HL2) never reach these sites.
-    return dynamic_cast<SimBackend*>(m_radioModel.backend()) != nullptr;
-}
-
-void MainWindow::wirePanStreamRxAudioSinks()
-{
-    auto* ps = m_radioModel.panStream();
-    if (!ps)
-        return;   // RX-only/in-process backend (HL2/KiwiSDR): no VITA-49 stream
-
-    // The demo (RFC #4288 Route A) is the one backend that BOTH vends a
-    // PanadapterStream and emits its own seam audio: SimBackend::onAudioTick →
-    // audioFrameReady carries the real demodulated demo audio, while the stream
-    // still carries the old shim's synthetic scene. Wiring both into
-    // feedAudioData() sums two independent streams at the sink — audible as
-    // wobble plus distortion, and recognisably "the waterfall you can hear".
-    // The backend's own audio wins; the stream's other RX taps below stay wired.
-    // Primary RX audio → QAudioSink (skipped when the backend owns its audio).
-    if (!backendFeedsEngineDirectly()) {
-        connect(ps, &PanadapterStream::pcmFrameReady,
-                m_audio, &AudioEngine::feedPcmFrame,
-                Qt::UniqueConnection);
-    }
-
-    // The QSO recorder and CW/RTTY decoder feeds ride
-    // RadioModel::rxDemodAudioReady (wireRxDemodAudioSinks()), not this stream,
-    // so they work without a PanadapterStream and survive family swaps.
-}
-
 // The RX-audio taps that listen ALONGSIDE the speaker: the QSO recorder and the
 // CW/RTTY decoders. Wired once, to RadioModel's normalized bus, and never
 // rebound — RadioModel outlives the backend swaps that destroy a
@@ -3374,8 +3341,13 @@ void MainWindow::wirePanStreamRxAudioSinks()
 void MainWindow::wireRxDemodAudioSinks()
 {
     if (m_qsoRecorder) {
+        m_qsoRecorder->setProcessedRxAvailableProvider([this]() {
+            return !m_rxPlaybackMuters.muted() && m_audio && m_audio->rxRecordingFeedAvailable();
+        });
         connect(&m_radioModel, &RadioModel::rxDemodAudioReady,
                 m_qsoRecorder, &QsoRecorder::feedRxFrame);
+        connect(m_audio, &AudioEngine::rxRecordingPcmReady,
+                m_qsoRecorder, &QsoRecorder::feedProcessedRxFrame);
     }
 
     // A5: both RX backends consume the selected pre-monitor source. The facade
@@ -3490,7 +3462,6 @@ void MainWindow::rewirePanStreamAfterBackendSwap()
     if (!m_radioModel.panStream())
         return;   // non-Flex backend: nothing owns these paths
 
-    wirePanStreamRxAudioSinks();
     wirePanStreamTxSink();
     wirePanStreamTciSinks();
     wirePanStreamDaxIqSink();

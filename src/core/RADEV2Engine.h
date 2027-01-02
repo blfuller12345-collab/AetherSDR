@@ -5,7 +5,7 @@
 //
 // The missing middle of stage 6. Both sides of it already exist and are
 // verified: `FlexWaveformTransport` carries 24 kHz passband in both directions,
-// and `rade_v2_codec_test` proves the vendored codec modulates and demodulates.
+// and the vendored codec modulates and demodulates.
 // This is the chain between them:
 //
 //   RX:  24 kHz complex → 8 kHz → rade_rx() → features → FARGAN
@@ -47,6 +47,7 @@
 
 #ifdef AETHER_ENABLE_RADE_V2
 
+#include <atomic>
 #include <complex>
 #include <memory>
 #include <vector>
@@ -97,6 +98,9 @@ public:
     bool  isSynced() const;
     float snrDb() const;
 
+    // False in a build without third_party/radae_v2, where start() always fails.
+    static bool isAvailable();
+
     // "RADE V2 vN", or empty when the codec is not compiled in.
     static QString versionString();
 
@@ -115,6 +119,7 @@ public:
         quint64 txTicks          = 0;   // clock ticks served
         quint64 txLeadInTicks    = 0;   // silent ticks before an over's first frame goes out
         quint64 txUnderruns      = 0;   // 40 ms holes put in after that, the microphone being late
+        quint64 txLateSteps      = 0;   // 40 ms of speech left out, the queue being full
         quint64 txTailSamples    = 0;   // 24 kHz samples queued by the EOO+flush
     };
     Stats stats() const;
@@ -147,7 +152,8 @@ public slots:
     void feedTxAudio(const QByteArray& stereo24k);
 
     // ─── TX lifecycle ──────────────────────────────────────────────────────
-    void beginTx();
+    // `over` comes back in txBegun(), in order with the audio.
+    void beginTx(quint64 over = 0);
 
     // The operator has unkeyed. **PTT must not drop here.** This drains the
     // voice pipeline, appends the 120 ms EOO frame and flushes the upsampler
@@ -174,6 +180,9 @@ signals:
     // → FlexWaveformTransport::submitDecodedAudio. Mono 24 kHz; the transport
     // handles E1/E2 (inbound id, stereo duplication, no conjugation).
     void decodedAudioReady(const std::vector<float>& mono24k);
+
+    // Everything emitted after this belongs to `over`.
+    void txBegun(quint64 over);
 
     // → FlexWaveformTransport::submitModulatedAudio. Mono 24 kHz.
     void modulatedAudioReady(const std::vector<float>& mono24k);
@@ -292,7 +301,7 @@ private:
     bool  m_textStaleAfterTx = false;  // reset text on the first receive after an over
 
     bool  m_synced = false;
-    float m_snrDb  = 0.0f;
+    std::atomic<float> m_snrDb{0.0f};  // written on the codec thread, read from any
 
     // Gain applied to transmitted modem audio (1.0 = what rade_tx produces).
     // See start() — set from AETHER_RADE_V2_TX_PEAK_DBFS.

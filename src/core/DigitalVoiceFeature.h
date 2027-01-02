@@ -25,6 +25,9 @@ inline QStringList filterUnavailableDigitalVoiceModes(QStringList modes)
         }
     }
     modes = filteredModes;
+#ifndef AETHER_ENABLE_RADE_V2
+    modes.removeAll(QStringLiteral("RAD2"));
+#endif
 
     if constexpr (!kLocalDigitalVoiceWaveformAvailable) {
         // Only the modes that actually NEED the helper. The test used to be
@@ -48,7 +51,7 @@ inline QStringList modeActionModes()
 {
     return filterUnavailableDigitalVoiceModes(
         {"USB", "LSB", "CW", "CWL", "AM", "SAM", "FM", "NFM",
-         "DFM", "DSTR", "DIGU", "DIGL", "RTTY", "FDVU", "FDVL"});
+         "DFM", "DSTR", "DIGU", "DIGL", "RTTY", "FDVU", "FDVL", "RAD2"});
 }
 
 // Whether a slice can be put in radioMode right now. A digital-voice mode is
@@ -62,7 +65,7 @@ inline bool digitalVoiceModeSelectable(const QString& radioMode)
     if (!id.has_value()) {
         // An old quick-mode button (see quickModeAssignment()), not a mode the
         // radio knows.
-        return radioMode != QLatin1String("RADE");
+        return radioMode != QLatin1String("RADE") && radioMode != QLatin1String("RAD2");
     }
     if (!kLocalDigitalVoiceWaveformAvailable
         && DigitalVoiceModeRegistry::descriptor(id.value()).requiresLocalHelper) {
@@ -97,12 +100,13 @@ inline QStringList quickModeChoices()
     return modes;
 }
 
-// Modes a radio-side waveform provides (the FreeDV waveform on a Flex). A
+// Modes a waveform adds to the radio (FreeDV's on a Flex, or RAD2). A
 // cycle stop only when the radio reports them: an empty mode_list must not
 // offer a mode the backend does not have.
 inline bool isRadioWaveformMode(const QString& mode)
 {
-    return mode == QLatin1String("FDVU") || mode == QLatin1String("FDVL");
+    return mode == QLatin1String("FDVU") || mode == QLatin1String("FDVL")
+        || mode == QLatin1String("RAD2");
 }
 
 // The Mode Up / Down step: the next entry of modes after currentMode in
