@@ -2035,7 +2035,9 @@ MainWindow::MainWindow(QWidget* parent)
         }
         if (m_radioModel.isConnected() && caps.takesTxAudioOverSeam
             && !caps.hostModulates) {
-            if (on && !m_audio->isTxStreaming()) {
+            if (on && !m_audio->isTxStreaming()
+                && !caps.radioMicReplacesSeamAudio(
+                    m_radioModel.transmitModel().micSelection())) {
                 audioStartTx(m_radioModel.radioAddress(), 4991);
             } else if (!on && m_audio->isTxStreaming()) {
                 audioStopTx();

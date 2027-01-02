@@ -131,6 +131,13 @@ When connected to a supported networked Icom while the transmitter is confirmed 
 
 The **PC Audio** toggle controls whether this computer supplies voice audio. Clicking **PC Audio** on selects the network source in **DATA OFF MOD**. Clicking it off restores the previous input (or **MIC** if none was captured). If you change the input on the radio and then turn **PC Audio** on again, AetherSDR uses your latest input for restoration. Clicking **PC Audio** never changes **DATA MOD**. On a model without a modulation profile, automatic setup and the toggle refuse.
 
+**Choose the microphone separately.** On the IC-705, IC-7300MK2, IC-9700, IC-7610, IC-7760 and IC-7850/7851, the **Mic source** menu in the **P/CW** applet offers:
+
+- **PC**: the computer's microphone, over the network source in **DATA OFF MOD**. It needs **PC Audio** on.
+- **MIC**: the microphone plugged into the radio. **PC Audio** then only decides whether you hear the radio on this computer, and connecting no longer moves **DATA OFF MOD**.
+
+The menu shows what the radio reports: **PC** for **WLAN** or **LAN**, **MIC** for every other input. AetherSDR remembers your choice for each radio. Until you choose, voice follows **PC Audio** as described above. While **MIC** is selected, the computer's voice keyer and recordings are refused in voice modes, because the radio would transmit its own microphone instead. The menu never changes **DATA MOD**, so digital modes are not affected. The choice is **not hardware-confirmed** on models other than the IC-9700.
+
 **DIGU**, **DIGL**, **DFM** and **DAM** set the radio's DATA flag, so transmit audio comes from the computer, not the microphone. If the radio's modulation input is wrong, AetherSDR tells you what to change.
 
 **RTTY** and **RTTYR** select native FSK with DATA off. The receive filter is below the carrier in RTTY and above it in RTTYR. Changing the width or dragging the RX EQ cutoffs keeps the filter on that sideband.

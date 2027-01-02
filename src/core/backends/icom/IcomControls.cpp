@@ -437,7 +437,8 @@ constexpr std::array kSpecs = {
                 "MODEL-SPECIFIC: item 0118 and WLAN=03 on IC-705; item 0084 "
                 "and LAN=05 on IC-7300MK2. Auto-selected at idle connect when "
                 "PC Audio is on (unless opted out) and restored on disconnect; "
-                "PC Audio clicks also write only this voice-mode selection.",
+                "PC Audio clicks and the P/CW mic source also write only this "
+                "voice-mode selection.",
                 IcomFeature::ModulationInput},
     ControlSpec{"mod.input.data", 0x1A, 0x05, true, "DATA MOD input",
                 Plane::Radio, Encoding::Bcd4, Wiring::DecodeOnly,
