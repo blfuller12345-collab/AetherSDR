@@ -3524,7 +3524,7 @@ void MainWindow::finishProfileLoadRecovery()
 // Without a TX slice the radio can't transmit, and nothing that follows it knows the band.
 void MainWindow::restoreTxSliceAfterProfileLoad()
 {
-    if (m_shuttingDown || !m_radioModel.isConnected() || !m_radioModel.usesFlexCommandPlane()
+    if (m_shuttingDown || !m_radioModel.isConnected() || !m_radioModel.hasCommandPlane()
         || m_radioModel.txSlice() || m_radioModel.isRadioTransmitting()) {
         return;
     }

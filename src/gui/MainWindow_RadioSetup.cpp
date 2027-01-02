@@ -122,7 +122,7 @@ void MainWindow::restoreRadioSetup(bool chosen)
     if (!saved.workspace.isEmpty()) {
         m_workspaceController->switchWorkspace(saved.workspace);
     }
-    if (!m_radioModel.usesFlexCommandPlane()) {
+    if (!m_radioModel.hasCommandPlane()) {
         finishRadioSetupRestore();
         return;
     }
@@ -184,7 +184,7 @@ void MainWindow::rememberRadioSetup(bool closing)
     }
     const QString key = activeRadioSetupKey();
     m_radioSetups.setWorkspace(key, m_workspaceController->activeWorkspaceId());
-    if (m_radioModel.usesFlexCommandPlane()) {
+    if (m_radioModel.hasCommandPlane()) {
         const QString active = m_radioModel.activeGlobalProfile();
         if (m_radioSetups.setup(key).profile.isEmpty() && active != lastSessionProfileName()) {
             m_radioSetups.setProfile(key, active);

@@ -384,7 +384,7 @@ void FlexBeaconController::tick()
     case State::Off:
     case State::Paused:
         // The beacon slice belongs to the FlexRadio; another radio has none to give.
-        if (m_radio.isConnected() && m_radio.usesFlexCommandPlane() && now >= m_retryAtMs) {
+        if (m_radio.isConnected() && m_radio.hasCommandPlane() && now >= m_retryAtMs) {
             startSetup();
         }
         return;
