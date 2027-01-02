@@ -53,6 +53,11 @@ struct WeatherReport {
 // — triple-spaced groups so it reads cleanly in the station table.
 QString weatherSummary(const WeatherReport& wx);
 
+// The weather part of an outgoing position report (symbol '_'): wind, gust,
+// temperature, rain, humidity, pressure. What is not known goes out as dots.
+// Empty when there is no temperature and no wind to report.
+QString encodeWeather(const WeatherReport& wx);
+
 struct Packet {
     QString source;      // "N0CALL-9"
     QString destination; // raw AX.25 destination field (tocall / Mic-E lat)

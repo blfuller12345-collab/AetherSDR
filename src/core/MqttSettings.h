@@ -89,6 +89,11 @@ inline constexpr QLatin1String kRotorHeadingTopic {"aethersdr/rotor/heading"};
 // Profiles menu, so the pans and layout settle the same way (w5blf-custom).
 inline constexpr QLatin1String kProfileLoadTopic {"aethersdr/profile/load"};
 
+// Weather readings from SOS, sent on the air by the DIGI button (w5blf):
+// {"source":"Davis","tempF":71,"windMph":5,"windDeg":180,"gustMph":9,"humidity":60,
+//  "baroInHg":30.01,"rain1hIn":0,"rain24hIn":0.1,"rainDayIn":0}. Unknown = absent or null.
+inline constexpr QLatin1String kAprsWeatherTopic {"w5blf/sos/stat/aprswx"};
+
 // Describes one internal MQTT topic for display in the settings dialog and
 // for driving the subscription/publish lists.  Topics with gateable=false
 // (antenna alias) are always active and shown grayed-out in the dialog.

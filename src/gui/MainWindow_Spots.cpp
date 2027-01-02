@@ -218,6 +218,12 @@ void MainWindow::wireSpotSubsystem()
         m_radioModel.loadGlobalProfile(name);
     });
 
+    // w5blf/sos/stat/aprswx → the weather the DIGI button sends.
+    connect(m_mqttClient, &MqttClient::messageReceived,
+            this, [this](const QString& topic, const QByteArray& payload) {
+        if (topic == QString::fromLatin1(kAprsWeatherTopic)) { takeDigiWeather(payload); }
+    });
+
     // aethersdr/cw/transmit → CWX keyer.
     // Payload: {"text":"de k5ptb","speed_wpm":28,"pitch_hz":600}
     // speed_wpm and pitch_hz are optional; absent = use current radio settings.

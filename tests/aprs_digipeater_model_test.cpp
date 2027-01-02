@@ -40,6 +40,38 @@ int main(int argc, char** argv)
     const auto other = model.dequeue();
     check(other.raw == "terminal" && !other.digi, "unrelated producer preserved");
     check(!model.beaconEnabled() && !model.sendBeaconNow(), "disarm stops beacon");
+
+    aprs::WeatherReport wx;
+    check(aprs::encodeWeather(wx).isEmpty(), "no readings, no report");
+    wx.temperatureF = 71.4;
+    wx.windMph = 5;
+    wx.windDirDeg = 180;
+    wx.gustMph = 12;
+    wx.humidityPct = 100;
+    wx.pressureMbar = 1015.26;
+    wx.rainHourIn = 0.03;
+    wx.rain24hIn = 1.25;
+    wx.rainMidnightIn = 0;
+    check(aprs::encodeWeather(wx) == QLatin1String("180/005g012t071r003p125P000h00b10153"), "weather format");
+    check(!model.sendWeather(wx, "Davis", 13), "no weather while the digipeater is off");
+    model.setEnabled(true);
+    check(model.sendWeather(wx, "Davis", 13) && model.size() == 1 && model.head().digi, "weather waits in the queue");
+    const auto sent = ax25::Frame::decode(model.dequeue().raw);
+    check(sent && sent->src.toString() == QLatin1String("N0CALL-13"), "from -13");
+    check(sent && sent->info == "!3500.00N/07800.00W_180/005g012t071r003p125P000h00b10153 Davis", "as a weather station");
+    const auto heard = aprs::parseFrame(*sent);
+    check(heard && heard->type == aprs::PacketType::Weather && qRound(heard->weather.temperatureF) == 71
+              && heard->weather.humidityPct == 100, "and reads back as weather");
+    aprs::WeatherReport cold;
+    cold.temperatureF = -4.6;
+    cold.windMph = 0.2;
+    cold.windDirDeg = 90;
+    check(aprs::encodeWeather(cold) == QLatin1String("000/000g...t-05"), "below zero and calm");
+    cold.windMph = 8;
+    cold.windDirDeg = 0;
+    check(aprs::encodeWeather(cold) == QLatin1String("360/008g...t-05"), "north is 360");
+    model.setEnabled(false);
+    disarms = 1;
     kiss::TxParameters client;
     client.fullDuplex = true;
     client.txDelayMs = 500;

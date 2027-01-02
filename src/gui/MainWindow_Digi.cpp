@@ -9,6 +9,8 @@
 #include "models/AprsDigipeaterModel.h"
 #include "models/SliceModel.h"
 
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QMenu>
 #include <QStatusBar>
@@ -28,6 +30,31 @@ constexpr int kCheckEveryMs = 250;
 constexpr int kGiveUpMs = 6000;
 constexpr int kUnkeyWaitMs = 300;
 constexpr int kUnkeyTries = 20;
+constexpr int kSwapBackMs = 1000;
+// The radio's dial lock outlives this program, so what DIGI locked is noted.
+constexpr auto kLockedByDigiKey = "Ic9700DigiLockedDial";
+constexpr auto kWeatherOffKey = "Ic9700DigiNoWeather";
+constexpr int kWeatherSsid = 13;
+constexpr int kFirstWeatherMs = 20 * 1000;
+constexpr int kWeatherEveryMs = 10 * 60 * 1000;
+constexpr qint64 kWeatherTooOldMs = 5 * 60 * 1000;   // SOS sends one every minute
+
+bool on2m(const SliceModel& slice)
+{
+    return slice.frequency() >= 144.0 && slice.frequency() <= 148.0;
+}
+
+void noteDigiLock(bool locked)
+{
+    auto& settings = AppSettings::instance();
+    settings.setValue(kLockedByDigiKey, locked ? "True" : "False");
+    settings.save();
+}
+
+bool lockedByDigi()
+{
+    return AppSettings::instance().value(kLockedByDigiKey, "False").toString() == "True";
+}
 
 bool onPacketChannel(const SliceModel& slice)
 {
@@ -44,7 +71,15 @@ void MainWindow::wireDigi()
     connect(&m_radioModel, &RadioModel::connectionStateChanged, this, [this](bool connected) {
         if (!connected) { stopDigi(false); }
         syncDigi();
+        if (!connected || !lockedByDigi()) { return; }
+        // The program went away while DIGI ran, and left the dial locked.
+        QTimer::singleShot(kGiveUpMs, this, [this] {
+            if (m_digiState != DigiState::Off || !lockedByDigi() || !m_radioModel.hasDualBandSwitch()) { return; }
+            if (SliceModel* slice = digiTxSlice()) { unlockDigi(slice); }
+        });
     });
+    m_digiWeatherTimer = new QTimer(this);
+    connect(m_digiWeatherTimer, &QTimer::timeout, this, &MainWindow::sendDigiWeather);
     connect(&m_radioModel, &RadioModel::sliceRemoved, this, [this](int) {
         QTimer::singleShot(0, this, [this] {
             if (m_digiState != DigiState::Off && !m_digiSlice) { stopDigi(false); }
@@ -89,20 +124,22 @@ void MainWindow::startDigi()
         refuse(tr("DIGI can't start while transmitting."));
         return;
     }
-    SliceModel* slice = nullptr;
-    for (SliceModel* each : m_radioModel.slices()) {
-        if (each && each->isTxSlice()) { slice = each; }
-    }
+    SliceModel* slice = digiTxSlice();
     if (!slice) {
         refuse(tr("DIGI needs the slice that transmits. Click TX on the 2m flag first."));
         return;
     }
-    if (slice->frequency() < 144.0 || slice->frequency() > 148.0) {
-        refuse(m_radioModel.dualBandsOpen()
-            ? tr("DIGI works on 2m. Click SWAP first, so 2m transmits.")
-            : tr("DIGI works on 2m. Put the radio on 2m first."));
-        return;
+    SliceModel* other = nullptr;
+    if (!on2m(*slice) && m_radioModel.dualBandsOpen()) {
+        for (SliceModel* each : m_radioModel.slices()) {
+            if (each && each != slice && on2m(*each)) { other = each; }
+        }
+        if (!other) {
+            refuse(tr("DIGI works on 2m, and neither band is on 2m. Tune one of them to 2m first."));
+            return;
+        }
     }
+    if (slice->isLocked() && lockedByDigi()) { unlockDigi(slice); }
     if (slice->isLocked()) {
         refuse(tr("The frequency is locked. Unlock it, then click DIGI."));
         return;
@@ -112,13 +149,78 @@ void MainWindow::startDigi()
         return;
     }
 
-    m_digiSlice = slice;
     m_digiRepeats = AppSettings::instance().value(kListenOnlyKey, "False").toString() != "True";
-    m_digiBack = {slice->frequency(), slice->mode(), slice->repeaterOffsetDir(), slice->fmToneMode(),
-                  slice->squelchOn(), slice->squelchLevel()};
     m_digiState = DigiState::Starting;
+    const quint64 token = ++m_digiToken;
+    const auto save = [this, slice] {
+        m_digiBack = {slice->frequency(), slice->mode(), slice->repeaterOffsetDir(), slice->fmToneMode(),
+                      slice->squelchOn(), slice->squelchLevel()};
+    };
+    if (on2m(*slice)) {
+        m_digiSlice = slice;
+        save();
+        tuneDigi();
+    } else if (other) {
+        // The radio swaps its bands, and 2m becomes the slice that transmits.
+        m_digiSlice.clear();
+        m_digiBack = {};
+        m_digiBack.swapBands = true;
+        other->setTxSlice(true);
+        QTimer::singleShot(kCheckEveryMs, this, [this, token] { waitForDigiBand(token, kCheckEveryMs); });
+    } else {
+        m_digiSlice = slice;
+        save();
+        m_digiBack.otherBand = true;
+        slice->setFrequency(kAprsMhz);
+        QTimer::singleShot(kCheckEveryMs, this, [this, token] { waitForDigiBand(token, kCheckEveryMs); });
+    }
     syncDigi();
+}
 
+SliceModel* MainWindow::digiTxSlice() const
+{
+    for (SliceModel* each : m_radioModel.slices()) {
+        if (each && each->isTxSlice()) { return each; }
+    }
+    return nullptr;
+}
+
+// DIGI was clicked on 440. Nothing is set up for packet before the radio itself
+// says that 2m is the band it transmits on.
+void MainWindow::waitForDigiBand(quint64 token, int waitedMs)
+{
+    if (token != m_digiToken || m_digiState != DigiState::Starting) { return; }
+    SliceModel* slice = digiTxSlice();
+    if (slice && on2m(*slice) && waitedMs >= kSettleMs) {
+        if (!m_digiSlice) {
+            m_digiSlice = slice;
+            m_digiBack = {slice->frequency(), slice->mode(), slice->repeaterOffsetDir(), slice->fmToneMode(),
+                          slice->squelchOn(), slice->squelchLevel(), false, true};
+        }
+        if (slice->isLocked()) {
+            stopDigi(true);
+            statusBar()->showMessage(tr("The 2m frequency is locked. Unlock it, then click DIGI."), 20000);
+            return;
+        }
+        tuneDigi();
+        return;
+    }
+    if (waitedMs < kGiveUpMs) {
+        QTimer::singleShot(kCheckEveryMs, this, [this, token, waitedMs] {
+            waitForDigiBand(token, waitedMs + kCheckEveryMs);
+        });
+        return;
+    }
+    // Still on 440, so there is nothing to put back.
+    stopDigi(false);
+    statusBar()->showMessage(tr("DIGI didn't start: the radio didn't change to 2m. Put it on 2m, then click DIGI."),
+                             20000);
+}
+
+void MainWindow::tuneDigi()
+{
+    SliceModel* slice = m_digiSlice;
+    if (!slice) { return; }
     // Simplex before the tune: a repeater shift would put the packets 600 kHz off.
     if (slice->repeaterOffsetDir() != QLatin1String("simplex")) {
         slice->setRepeaterOffsetDir(QStringLiteral("simplex"));
@@ -131,6 +233,38 @@ void MainWindow::startDigi()
     slice->setSquelch(false, slice->squelchLevel());
     const quint64 token = ++m_digiToken;
     QTimer::singleShot(kSettleMs, this, [this, token] { finishDigiStart(token, kSettleMs); });
+}
+
+// Locks 144.390 here and on the radio's own knob. The radio has one lock for
+// both bands; here only the 2m flag shows it, so 440 can still be tuned.
+void MainWindow::lockDigi()
+{
+    if (!m_digiSlice) { return; }
+    noteDigiLock(true);
+    for (SliceModel* each : m_radioModel.slices()) {
+        if (!each || each == m_digiSlice) { continue; }
+        connect(each, &SliceModel::lockedChanged, m_digiLinks, [this, each = QPointer<SliceModel>(each)](bool locked) {
+            if (!locked) { return; }
+            QTimer::singleShot(0, this, [this, each] {
+                if (!each || m_digiState != DigiState::On) { return; }
+                SliceDelta open;
+                open.locked = false;
+                each->applyChanges(open);
+            });
+        });
+    }
+    m_digiSlice->setLocked(true);
+}
+
+void MainWindow::unlockDigi(SliceModel* slice)
+{
+    if (!slice || !lockedByDigi() || !m_radioModel.isConnected()) { return; }
+    slice->setLocked(false);
+    // Kept until the radio had time to take it: a program that closes now
+    // unlocks the dial at its next start.
+    QTimer::singleShot(2000, this, [this] {
+        if (m_digiState != DigiState::On && m_radioModel.isConnected()) { noteDigiLock(false); }
+    });
 }
 
 void MainWindow::finishDigiStart(quint64 token, int waitedMs)
@@ -188,6 +322,8 @@ void MainWindow::finishDigiStart(quint64 token, int waitedMs)
             });
         });
     }
+    lockDigi();
+    if (m_digiRepeats) { m_digiWeatherTimer->start(kFirstWeatherMs); }
     syncDigi();
     qCInfo(lcProtocol) << "DIGI on, repeats:" << m_digiRepeats;
     statusBar()->showMessage(m_digiRepeats
@@ -202,7 +338,9 @@ void MainWindow::stopDigi(bool goBack)
     m_digiState = DigiState::Off;
     const quint64 token = ++m_digiToken;
     if (QObject* links = std::exchange(m_digiLinks, nullptr)) { links->deleteLater(); }   // may be its caller
+    if (m_digiWeatherTimer) { m_digiWeatherTimer->stop(); }
     if (m_ax25HfPacketDecodeDialog) { m_ax25HfPacketDecodeDialog->stopPacket(); }
+    unlockDigi(m_digiSlice);
     syncDigi();
     qCInfo(lcProtocol) << "DIGI off, goes back:" << goBack;
     if (goBack) {
@@ -221,17 +359,103 @@ void MainWindow::returnFromDigi(quint64 token, int triesLeft)
         return;
     }
     SliceModel* slice = m_digiSlice;
-    m_digiSlice.clear();
     if (m_radioModel.isRadioTransmitting()) {
+        m_digiSlice.clear();
         statusBar()->showMessage(tr("DIGI is off, but the radio still transmits. Click TX to stop it."), 20000);
+        return;
+    }
+    if (m_digiBack.otherBand) {
+        // 2m must not stay in DATA mode: the radio's own microphone is off there.
+        slice->setMode(QStringLiteral("FM"));
+        slice->setFrequency(m_digiBack.mhz);
+        QTimer::singleShot(kSettleMs, this, [this, token] { restoreAfterDigi(token, kSettleMs); });
         return;
     }
     // Out of DATA mode first: that gives the radio's own microphone back.
     slice->setMode(m_digiBack.mode);
     slice->setFrequency(m_digiBack.mhz);
+    restoreAfterDigi(token, kGiveUpMs);
+}
+
+// The rest of what DIGI changed, once the radio is back on its old frequency.
+void MainWindow::restoreAfterDigi(quint64 token, int waitedMs)
+{
+    if (token != m_digiToken || m_digiState != DigiState::Off || !m_digiSlice) { return; }
+    SliceModel* slice = m_digiSlice;
+    if (m_digiBack.otherBand) {
+        if (std::abs(slice->frequency() - m_digiBack.mhz) > kOffChannelMhz) {
+            if (waitedMs < kGiveUpMs) {
+                QTimer::singleShot(kCheckEveryMs, this, [this, token, waitedMs] {
+                    restoreAfterDigi(token, waitedMs + kCheckEveryMs);
+                });
+                return;
+            }
+            m_digiSlice.clear();
+            statusBar()->showMessage(tr("DIGI is off, but the radio didn't go back to 440."), 20000);
+            return;
+        }
+        slice->setMode(m_digiBack.mode);
+    }
+    m_digiSlice.clear();
     if (slice->repeaterOffsetDir() != m_digiBack.offsetDir) { slice->setRepeaterOffsetDir(m_digiBack.offsetDir); }
     if (slice->fmToneMode() != m_digiBack.toneMode) { slice->setFmToneMode(m_digiBack.toneMode); }
     slice->setSquelch(m_digiBack.squelchOn, m_digiBack.squelchLevel);
+    if (!m_digiBack.swapBands) { return; }
+    // TX goes back to 440 once the radio has taken the 2m settings.
+    QTimer::singleShot(kSwapBackMs, this, [this, token] {
+        if (token != m_digiToken || m_digiState != DigiState::Off || !m_radioModel.dualBandsOpen()
+            || m_radioModel.isRadioTransmitting()) { return; }
+        SliceModel* tx = digiTxSlice();
+        if (!tx || !on2m(*tx)) { return; }
+        for (SliceModel* each : m_radioModel.slices()) {
+            if (each && each != tx) {
+                each->setTxSlice(true);
+                return;
+            }
+        }
+    });
+}
+
+// Readings from SOS: the Davis, or KLBX for what the Davis doesn't send.
+void MainWindow::takeDigiWeather(const QByteArray& payload)
+{
+    const QJsonObject o = QJsonDocument::fromJson(payload).object();
+    const auto number = [&o](const char* key, double unknown) {
+        return o.value(QLatin1String(key)).toDouble(unknown);
+    };
+    aprs::WeatherReport wx;
+    wx.temperatureF = number("tempF", wx.temperatureF);
+    wx.windMph = number("windMph", wx.windMph);
+    wx.gustMph = number("gustMph", wx.gustMph);
+    wx.windDirDeg = qRound(number("windDeg", wx.windDirDeg));
+    wx.humidityPct = qRound(number("humidity", wx.humidityPct));
+    wx.rainHourIn = number("rain1hIn", wx.rainHourIn);
+    wx.rain24hIn = number("rain24hIn", wx.rain24hIn);
+    wx.rainMidnightIn = number("rainDayIn", wx.rainMidnightIn);
+    const double inHg = number("baroInHg", -1.0);
+    wx.pressureMbar = inHg > 25.0 && inHg < 32.0 ? inHg * 33.8639 : -1.0;
+    wx.valid = !aprs::encodeWeather(wx).isEmpty();
+    if (!wx.valid) { return; }
+    m_digiWeather.report = wx;
+    m_digiWeather.source = o.value(QLatin1String("source")).toString().simplified().left(24);
+    m_digiWeather.age.start();
+}
+
+void MainWindow::sendDigiWeather()
+{
+    if (m_digiWeatherTimer->interval() != kWeatherEveryMs) { m_digiWeatherTimer->start(kWeatherEveryMs); }
+    if (m_digiState != DigiState::On || !m_digiRepeats || !m_digiSlice || !onPacketChannel(*m_digiSlice)
+        || AppSettings::instance().value(kWeatherOffKey, "False").toString() == "True") { return; }
+    if (!m_digiWeather.report.valid || !m_digiWeather.age.isValid()
+        || m_digiWeather.age.elapsed() > kWeatherTooOldMs) {
+        qCInfo(lcProtocol) << "DIGI weather not sent: nothing recent from SOS";
+        statusBar()->showMessage(tr("No APRS weather sent: SOS has not sent a reading in the last 5 minutes."), 15000);
+        return;
+    }
+    if (!m_radioModel.aprsDigipeater()->sendWeather(m_digiWeather.report, m_digiWeather.source, kWeatherSsid)) {
+        statusBar()->showMessage(
+            tr("No APRS weather sent: type your GRID on the APRS tab of Tools > AetherModem."), 20000);
+    }
 }
 
 void MainWindow::showDigiMenu(const QPoint& globalPos)
@@ -262,6 +486,15 @@ void MainWindow::showDigiMenu(const QPoint& globalPos)
     beacon->setEnabled(modem && !listenOnly);
     connect(beacon, &QAction::toggled, this, [modem = QPointer<Ax25HfPacketDecodeDialog>(modem)](bool on) {
         if (modem) { modem->setDigiBeaconWanted(on); }
+    });
+    QAction* weather = menu.addAction(tr("Send my weather every 10 minutes (-%1)").arg(kWeatherSsid));
+    weather->setCheckable(true);
+    weather->setChecked(AppSettings::instance().value(kWeatherOffKey, "False").toString() != "True");
+    weather->setEnabled(!listenOnly);
+    connect(weather, &QAction::toggled, this, [](bool on) {
+        auto& settings = AppSettings::instance();
+        settings.setValue(kWeatherOffKey, on ? "False" : "True");
+        settings.save();
     });
     menu.addSeparator();
     menu.addAction(tr("Open AetherModem..."), this, &MainWindow::showAx25HfPacketDecodeDialog);

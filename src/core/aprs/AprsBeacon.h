@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/aprs/AprsPacket.h"
 #include "core/tnc/Ax25.h"
 #include "core/TxCoordinator.h"
 
@@ -49,6 +50,9 @@ public:
     // false when no callsign or no position is configured.
     bool sendNow();
     bool sendNow(const TxCoordinator::Request& input);
+    // One weather report from this station's base call with `ssid`, at the beacon's
+    // position and over its path. False without a callsign, position or reading.
+    bool sendWeather(const aprs::WeatherReport& wx, const QString& comment, int ssid);
     void setTransmitProgram(const TxCoordinator::Request& input) { m_txProgram = input; }
 
 signals:

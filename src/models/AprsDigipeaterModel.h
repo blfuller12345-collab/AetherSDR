@@ -64,6 +64,9 @@ public:
     void setBeaconStatusText(const QString& text) { m_beacon.setStatusText(text); }
     void setGpsPosition(double lat, double lon, bool valid) { m_beacon.setGpsPosition(lat, lon, valid); }
     void setManualPosition(double lat, double lon, bool valid) { m_beacon.setManualPosition(lat, lon, valid); }
+    // The station's weather, only while the digipeater runs.
+    bool sendWeather(const aprs::WeatherReport& wx, const QString& comment, int ssid)
+    { return m_enabled && m_beacon.sendWeather(wx, comment, ssid); }
     bool sendBeaconNow() { return m_enabled && m_beacon.sendNow(); }
 signals:
     void heard(const QString& source, const QString& line);

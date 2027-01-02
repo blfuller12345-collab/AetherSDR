@@ -597,6 +597,42 @@ QString encodeUncompressedPosition(double lat, double lon,
     return out;
 }
 
+QString encodeWeather(const WeatherReport& wx)
+{
+    const bool hasTemperature = wx.temperatureF > -100.0 && wx.temperatureF < 200.0;
+    if (!hasTemperature && wx.windMph < 0.0) { return {}; }
+    const auto digits = [](double value, int width) {
+        const int most = width == 5 ? 99999 : 999;
+        return QStringLiteral("%1").arg(qBound(0, qRound(value), most), width, 10, QLatin1Char('0'));
+    };
+    const auto three = [&digits](bool known, double value) {
+        return known ? digits(value, 3) : QStringLiteral("...");
+    };
+    // 000 is "no direction", so north goes out as 360. Speeds are mph, as every
+    // weather station on the air sends them.
+    int direction = wx.windDirDeg < 0 ? -1 : wx.windDirDeg % 360;
+    if (direction == 0) { direction = 360; }
+    if (wx.windMph >= 0.0 && qRound(wx.windMph) == 0) { direction = 0; }
+    QString out = three(direction >= 0, direction) + QLatin1Char('/') + three(wx.windMph >= 0.0, wx.windMph)
+        + QLatin1Char('g') + three(wx.gustMph >= 0.0, wx.gustMph) + QLatin1Char('t');
+    const int temperature = qRound(wx.temperatureF);
+    if (!hasTemperature) {
+        out += QStringLiteral("...");
+    } else if (temperature < 0) {
+        out += QLatin1Char('-') + QStringLiteral("%1").arg(-temperature, 2, 10, QLatin1Char('0'));
+    } else {
+        out += digits(temperature, 3);
+    }
+    if (wx.rainHourIn >= 0.0) { out += QLatin1Char('r') + digits(wx.rainHourIn * 100.0, 3); }
+    if (wx.rain24hIn >= 0.0) { out += QLatin1Char('p') + digits(wx.rain24hIn * 100.0, 3); }
+    if (wx.rainMidnightIn >= 0.0) { out += QLatin1Char('P') + digits(wx.rainMidnightIn * 100.0, 3); }
+    if (wx.humidityPct > 0) {
+        out += QLatin1Char('h') + QStringLiteral("%1").arg(qMin(wx.humidityPct, 100) % 100, 2, 10, QLatin1Char('0'));
+    }
+    if (wx.pressureMbar > 0.0) { out += QLatin1Char('b') + digits(wx.pressureMbar * 10.0, 5); }
+    return out;
+}
+
 QString encodeMessage(const QString& addressee, const QString& text,
                       const QString& msgNo)
 {

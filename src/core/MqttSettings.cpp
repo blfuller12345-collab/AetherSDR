@@ -360,6 +360,8 @@ const QVector<InternalMqttTopicDef>& internalMqttSubscribeTopicDefs()
           QStringLiteral("2m beacon go-ahead from SOS"), false },
         { QStringLiteral("w5blf/sos/stat/flexbeacon_set"),
           QStringLiteral("2m beacon ON/OFF from the SOS prop page"), false },
+        { QString(kAprsWeatherTopic),
+          QStringLiteral("Davis / KLBX weather from SOS for the DIGI button"), false },
     };
     return defs;
 }

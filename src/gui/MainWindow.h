@@ -23,6 +23,7 @@
 #include "models/SliceLinkPolicy.h"
 #include "models/SwrSweepTarget.h"
 #include "core/AppSettings.h"
+#include "core/aprs/AprsPacket.h"
 #include "core/FirmwareCurrency.h"
 #include "models/VoiceKeyerSource.h"
 #include "core/AetherDspModePolicy.h"
@@ -651,11 +652,26 @@ private:
         QString toneMode;
         bool squelchOn{false};
         int squelchLevel{0};
+        bool otherBand{false};   // started on 440: the radio showed one band
+        bool swapBands{false};   // started with TX on 440: both bands were open
+    };
+    struct DigiWeather {
+        aprs::WeatherReport report;
+        QString source;
+        QElapsedTimer age;
     };
     void wireDigi();
     void syncDigi();
     void toggleDigi();
     void startDigi();
+    SliceModel* digiTxSlice() const;
+    void waitForDigiBand(quint64 token, int waitedMs);
+    void tuneDigi();
+    void lockDigi();
+    void unlockDigi(SliceModel* slice);
+    void restoreAfterDigi(quint64 token, int waitedMs);
+    void takeDigiWeather(const QByteArray& payload);
+    void sendDigiWeather();
     void finishDigiStart(quint64 token, int waitedMs);
     void stopDigi(bool goBack);
     void returnFromDigi(quint64 token, int triesLeft);
@@ -667,6 +683,8 @@ private:
     QObject* m_digiLinks{nullptr};
     quint64 m_digiToken{0};
     bool m_digiRepeats{true};
+    DigiWeather m_digiWeather;
+    QTimer* m_digiWeatherTimer{nullptr};
     QLabel* m_dualBandLabel{nullptr};
     QLabel* m_swapBandLabel{nullptr};   // beside DUAL, while both bands are open
     QString m_dualBandWorkspaceSeen;

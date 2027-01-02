@@ -4476,6 +4476,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
 {
     m_pendingDisplayWrites.flush();
     ShutdownTrace closeEventTrace("main_window.close_event");
+    stopDigi(false);   // unlocks the IC-9700's dial while it still listens
 #ifdef Q_OS_MACOS
     // Shared Ulanzi access temporarily remaps only the dial's system key
     // events. Restore that mapping while the macOS HID event system and Qt

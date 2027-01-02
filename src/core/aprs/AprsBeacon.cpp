@@ -111,4 +111,21 @@ bool AprsBeacon::sendNow(const TxCoordinator::Request& input)
     return true;
 }
 
+bool AprsBeacon::sendWeather(const aprs::WeatherReport& wx, const QString& comment, int ssid)
+{
+    double lat = 0.0, lon = 0.0;
+    const QString report = aprs::encodeWeather(wx);
+    if (!m_myAddress.isValid() || report.isEmpty() || !currentPosition(lat, lon)) { return false; }
+    Address from;
+    from.call = m_myAddress.call;
+    from.ssid = ssid;
+    Address dest;
+    dest.call = kTocall;
+    const QString info = aprs::encodeUncompressedPosition(
+        lat, lon, '/', '_', report + QLatin1Char(' ') + comment.trimmed(), false);
+    emit transmitFrame(Frame::makeUI(dest, from, m_path, info.toLatin1()).encode(), m_txProgram.derive());
+    emit activity(QStringLiteral("APRS weather sent: %1>%2").arg(from.toString(), info));
+    return true;
+}
+
 } // namespace AetherSDR
