@@ -527,6 +527,12 @@ void MainWindow::takeDigiWeather(const QByteArray& payload)
 
 void MainWindow::sendDigiWeather()
 {
+    // SOS sends once a minute, so right after the program starts there may be no
+    // reading yet. Ask again soon instead of waiting for the next regular report.
+    if (!m_digiWeather.report.valid && m_digiState == DigiState::On) {
+        m_digiWeatherTimer->start(kFirstWeatherMs);
+        return;
+    }
     if (m_digiWeatherTimer->interval() != kWeatherEveryMs) { m_digiWeatherTimer->start(kWeatherEveryMs); }
     if (m_digiState != DigiState::On || !m_digiRepeats || m_digiHeld || !m_digiSlice || !onPacketChannel(*m_digiSlice)
         || AppSettings::instance().value(kWeatherOffKey, "False").toString() == "True") { return; }
