@@ -122,10 +122,6 @@ public slots:
     // receives nothing: the last report must not be repeated meanwhile.
     void setReceiveBlanked(bool blanked);
 
-    // The radio transmits something other than our over, TUNE or another slice, and
-    // receives nothing: the last report must not be repeated meanwhile.
-    void setReceiveBlanked(bool blanked);
-
     // Feed live SNR from RadeV2Controller::snrChanged — throttled to 1 s by internal timer.
     void updateRxSnr(float snrDb);
     void updateRxSynced(bool synced);
