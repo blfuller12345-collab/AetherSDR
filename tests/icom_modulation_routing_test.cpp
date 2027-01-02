@@ -969,6 +969,84 @@ void testPerRadioOptOutAndManualPcAudioClick()
           "opt-out can be re-enabled");
 }
 
+// The P/CW mic source on every model with a modulation profile. Picking the
+// radio's own microphone must hold against PC Audio and the next connect, or
+// the operator transmits the wrong microphone, or silence.
+void testMicSourceChoice()
+{
+    struct ModelCase {
+        const char* name;
+        int dataOffItem;
+        std::uint8_t netValue;
+    };
+    const std::vector<ModelCase> cases{
+        {"IC-705", 118, 0x03}, {"IC-7300MK2", 84, 0x05}, {"IC-9700", 115, 0x05},
+        {"IC-7610", 91, 0x05}, {"IC-7760", 129, 0x09}, {"IC-7851", 63, 0x09},
+    };
+    const auto pick = [](IcomCivBackend& backend, const char* source) {
+        return backend.requestTransmitControl(
+            {TransmitControlRequest::Field::MicInput, QString::fromLatin1(source)});
+    };
+    const auto pcAudio = [](IcomCivBackend& backend, const char* verb, bool on) {
+        backend.invokeExtension(QStringLiteral("icom"), QString::fromLatin1(verb), 0, on);
+    };
+    int host = 30;
+    for (const ModelCase& tc : cases) {
+        const RadioSettingsScope scope(QStringLiteral("icom"),
+                                       QStringLiteral("icom:192.0.2.%1").arg(host++));
+        {
+            IcomCivBackend backend;
+            QString shown;
+            QObject::connect(&backend, &IRadioBackend::transmitChanged, &backend,
+                             [&shown](const TransmitDelta& d) {
+                if (d.micSelection) { shown = *d.micSelection; }
+            });
+            backend.configureSettingsScope(scope, {});
+            Access::prepare(backend, tc.name);
+            const RadioCapabilities caps = backend.capabilities();
+            check(caps.hasSelectableMicInputs && caps.micInputSet
+                      && caps.micInputSet->inputs
+                             == QStringList({QStringLiteral("PC"), QStringLiteral("MIC")}),
+                  "every model with a modulation profile offers PC and MIC");
+
+            pcAudio(backend, "audio.pc.state", true);
+            Access::deliver(backend, settingReply(tc.dataOffItem, tc.netValue));
+            check(shown == QLatin1String("PC"), "the network input is shown as PC");
+
+            Access::forget(backend);
+            check(pick(backend, "MIC") == ReceiveDispatch::Dispatched, "MIC is accepted");
+            acknowledgeAndConfirmWrites(backend, {{tc.dataOffItem, 0x00}});
+            check(settingWritesTo(Access::issued(backend), tc.dataOffItem) == std::vector<int>{0x00}
+                      && shown == QLatin1String("MIC"),
+                  "MIC selects the radio's microphone and the readback shows it");
+
+            Access::forget(backend);
+            pcAudio(backend, "audio.pc", false);
+            pcAudio(backend, "audio.pc", true);
+            check(settingWritesTo(Access::issued(backend), tc.dataOffItem).empty(),
+                  "PC Audio is for listening only while MIC is chosen");
+            backend.disconnectRadio();
+        }
+
+        IcomCivBackend next;
+        next.configureSettingsScope(scope, {});
+        Access::prepare(next, tc.name);
+        pcAudio(next, "audio.pc.state", true);
+        Access::deliver(next, settingReply(tc.dataOffItem, 0x00));
+        Access::deliver(next, pttReply(false));
+        check(settingWritesTo(Access::issued(next), tc.dataOffItem).empty(),
+              "the next connect leaves the chosen microphone alone");
+
+        check(pick(next, "PC") == ReceiveDispatch::Dispatched, "PC is accepted");
+        acknowledgeAndConfirmWrites(next, {{tc.dataOffItem, tc.netValue}});
+        check(settingWritesTo(Access::issued(next), tc.dataOffItem)
+                  == std::vector<int>{tc.netValue},
+              "PC selects the network input");
+        check(pick(next, "LINE") == ReceiveDispatch::Unsupported, "an unknown input is refused");
+        Access::simulateLinkDrop(next);
+    }
+}
+
 void testOperatorExternalChangeRelinquishesOwnership()
 {
     IcomCivBackend backend;
@@ -1350,6 +1428,7 @@ int main(int argc, char** argv)
     testFrontPanelKeysBeforeSecondRestore();
     testUnconfirmedSourceSkipsOnlyThatRestore();
     testPerRadioOptOutAndManualPcAudioClick();
+    testMicSourceChoice();
     testOperatorExternalChangeRelinquishesOwnership();
     testRefusedWriteWarnsAndClearsOwnership();
     testReadbackMismatchWarnsAndClearsOwnership();

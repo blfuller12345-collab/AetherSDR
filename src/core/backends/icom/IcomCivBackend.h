@@ -885,6 +885,9 @@ private:
     };
     RadioSettingsScope m_settingsScope;
     bool m_autoModInputEnabled = true;
+    // The operator's voice source for this radio: true is the radio's own
+    // microphone, false the computer's. Empty until one is picked.
+    std::optional<bool> m_radioMicForVoice;
     std::optional<qint64> m_modIdleConfirmedAtMs;
     bool m_modRestoring = false;
     bool m_linkLostDuringRestore = false;
@@ -927,6 +930,9 @@ private:
     bool restoreModInputsConfirmed();
     void emitFinalDisconnectStatus(const QString& outcome);
     void checkModInput();
+    void loadModulationPreferences();
+    void publishMicSelection();
+    [[nodiscard]] ReceiveDispatch selectMicInput(const QString& input);
     void publishPhoneModulationLevel();
 
     std::int64_t m_scopeCentreHz = 0;
